@@ -209,8 +209,8 @@ python3 tools/nanolynx_assistant.pyw
 
 - **Clavier** : le clavier de l'ordinateur tape sur le Lynx, comme un clavier USB branché sur la
   carte. L'Assistant lit la touche physique et demande à la disposition de l'ordinateur (Mac ou PC,
-  AZERTY ou QWERTY) le caractère qu'elle donne. Les lettres sont celles du Lynx (majuscule sans Shift),
-  la rangée du haut donne ses chiffres sans Shift (option), et les autres signes arrivent tels
+  AZERTY ou QWERTY) le caractère qu'elle donne. Les lettres sont celles du Lynx (majuscule sans Shift,
+  ou minuscule sans Shift si l'on décoche l'option), la rangée du haut donne ses chiffres sans Shift (option), et les autres signes arrivent tels
   qu'inscrits. Comme pour le clavier USB, un caractère absent du Lynx donne l'autre caractère de sa
   touche (`é`/`2` donne toujours `2`). Le réglage *USB keyboard* du menu ne compte pas ici. F6 rend
   le clavier à l'ordinateur, F12 ouvre le menu, F10 réinitialise le Lynx. Sur Mac, il faut autoriser
@@ -621,7 +621,8 @@ python3 tools/nanolynx_assistant.pyw
 
 - **Keyboard**: the computer's keyboard types on the Lynx, like a USB keyboard plugged into the
   board. The Assistant reads the physical key and asks the computer's layout (Mac or PC, AZERTY or
-  QWERTY) which character it gives. Letters are the Lynx's (capital without Shift), the number row
+  QWERTY) which character it gives. Letters are the Lynx's (capital without Shift, or small letter
+  without Shift if the option is unticked), the number row
   gives its digits without Shift (an option), and the other signs arrive as printed. As for the USB
   keyboard, a character the Lynx lacks gives the other character of its key (`é`/`2` always gives
   `2`). The menu's *USB keyboard* setting does not count here. F6 gives the keyboard back to the

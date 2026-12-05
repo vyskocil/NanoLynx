@@ -57,7 +57,7 @@ FRENCH = {
         "Le clavier de cet ordinateur tape sur le Lynx par NanoQL Link, comme un clavier USB branché "
         "sur la carte. Chaque touche donne le caractère inscrit dessus, dans la disposition de cet "
         "ordinateur (AZERTY ou QWERTY, Mac ou PC). Les lettres sont celles du Lynx : majuscules sans "
-        "Shift, minuscules avec Shift. Un caractère absent du Lynx donne l'autre caractère de sa "
+        "Shift, minuscules avec Shift (ou l'inverse, case décochée ci-dessous). Un caractère absent du Lynx donne l'autre caractère de sa "
         "touche : é/2 donne toujours 2, ù/% toujours %.\n\n"
         "F6 rend le clavier à l'ordinateur, F12 ouvre le menu de NanoLynx, F10 réinitialise le Lynx. "
         "Sur Mac, Terminal ou Python doit être autorisé dans Confidentialité et sécurité > "
@@ -65,6 +65,8 @@ FRENCH = {
     ),
     "Digits without Shift on the number row (as on the Lynx)":
         "Chiffres sans Shift sur la rangée du haut (comme sur le Lynx)",
+    "Capital letters without Shift (as on the Lynx)":
+        "Majuscules sans Shift pour les lettres (comme sur le Lynx)",
     "Start the keyboard": "Activer le clavier",
     "Stop the keyboard": "Arrêter le clavier",
     "Show what each key gives": "Afficher ce que donne chaque touche",
@@ -116,7 +118,8 @@ ENGLISH = {
     "keyboard_help": (
         "This computer's keyboard types on the Lynx through NanoQL Link, like a USB keyboard on the "
         "board. Each key gives the character printed on it, in this computer's layout (AZERTY or "
-        "QWERTY, Mac or PC). Letters are the Lynx's: capitals without Shift, small letters with Shift. "
+        "QWERTY, Mac or PC). Letters are the Lynx's: capitals without Shift, small letters with Shift "
+        "(or the other way round, box unticked below). "
         "A character the Lynx does not have gives the other one of its key: é/2 always types 2, "
         "ù/% always %.\n\n"
         "F6 gives the keyboard back to the computer, F12 opens the NanoLynx menu, F10 resets the Lynx. "
@@ -142,7 +145,9 @@ class Assistant(tk.Tk):
             "language", "Français" if system_is_french() else "English"))
         self.port = tk.StringVar(value=self.settings.get("port", ""))
         self.digits_first = tk.BooleanVar(value=self.settings.get("digits_first", True))
-        self.digits_first.trace_add("write", self._digits_changed)
+        self.digits_first.trace_add("write", self._options_changed)
+        self.capitals_first = tk.BooleanVar(value=self.settings.get("capitals_first", True))
+        self.capitals_first.trace_add("write", self._options_changed)
         default_rom = REPOSITORY.parent / "Lynx48_MiSTer" / "roms" / "boot.rom"
         self.card = tk.StringVar(value=self.settings.get("card", ""))
         self.rom = tk.StringVar(value=self.settings.get(
@@ -174,7 +179,8 @@ class Assistant(tk.Tk):
 
     def _save_settings(self) -> None:
         values = {"language": self.language.get(), "port": self.port_value(),
-                  "digits_first": self.digits_first.get(), "card": self.card.get(),
+                  "digits_first": self.digits_first.get(), "capitals_first": self.capitals_first.get(),
+                  "card": self.card.get(),
                   "rom": self.rom.get(), "blank_disks": self.blank_disks.get(),
                   "bitstream": self.bitstream.get()}
         try:
@@ -267,6 +273,8 @@ class Assistant(tk.Tk):
         self._paragraph(parent, "keyboard_help")
         self._text(ttk.Checkbutton(parent, variable=self.digits_first),
                    "Digits without Shift on the number row (as on the Lynx)").pack(anchor="w", pady=4)
+        self._text(ttk.Checkbutton(parent, variable=self.capitals_first),
+                   "Capital letters without Shift (as on the Lynx)").pack(anchor="w", pady=4)
         buttons = ttk.Frame(parent)
         buttons.pack(anchor="w", pady=6)
         self.start_button = self._text(ttk.Button(buttons, command=self.start_keyboard), "Start the keyboard")
@@ -509,6 +517,8 @@ class Assistant(tk.Tk):
                                     "--option-file", str(OPTION_FILE))
         if not self.digits_first.get():
             command.append("--shifted-digits")
+        if not self.capitals_first.get():
+            command.append("--small-letters")
         try:
             self.keyboard = self._spawn(command)
         except OSError as error:
@@ -522,11 +532,13 @@ class Assistant(tk.Tk):
 
     def _write_options(self) -> None:
         try:
-            OPTION_FILE.write_text(json.dumps({"digits_first": self.digits_first.get()}), encoding="utf-8")
+            OPTION_FILE.write_text(json.dumps({"digits_first": self.digits_first.get(),
+                                               "capitals_first": self.capitals_first.get()}),
+                                   encoding="utf-8")
         except OSError as error:
             self._append(f"{error}\n")
 
-    def _digits_changed(self, *_args) -> None:
+    def _options_changed(self, *_args) -> None:
         # A running keyboard reads the option file again within 0.2 s.
         self._write_options()
         self._save_settings()
@@ -539,6 +551,8 @@ class Assistant(tk.Tk):
         command = [sys.executable, str(LINK), "keymap"]
         if not self.digits_first.get():
             command.append("--shifted-digits")
+        if not self.capitals_first.get():
+            command.append("--small-letters")
         self.run([command], "Show what each key gives", uses_link=False)
 
     def list_remote(self) -> None:

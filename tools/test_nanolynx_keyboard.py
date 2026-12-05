@@ -64,6 +64,14 @@ class Bindings(unittest.TestCase):
         self.assertEqual(typed(MAC_FR, usage=0x33), "M")
         self.assertEqual(nl.bind_key(0x14, MAC_FR, True, False, True).usages, {0x04})   # Ctrl
 
+    def test_small_letters_first(self):
+        small = nl.bind_key(0x14, MAC_FR, False, False, False, True, False)
+        self.assertEqual((small.text, small.usages), ("a", {0x04, SHIFT}))
+        capital = nl.bind_key(0x14, MAC_FR, True, False, False, True, False)
+        self.assertEqual((capital.text, capital.usages), ("A", {0x04}))
+        self.assertEqual(nl.bind_key(0x14, MAC_FR, False, False, True, True, False).usages, {0x04})
+        self.assertEqual(nl.bind_key(0x1E, MAC_FR, False, False, False, True, False).text, "1")
+
     def test_number_row_digits_first(self):
         self.assertEqual(typed(MAC_FR, usage=0x1E), "1")
         self.assertEqual(typed(MAC_FR, shift=True, usage=0x1E), "&")
@@ -182,6 +190,14 @@ class Engine(unittest.TestCase):
             self.assertFalse(engine.digits_first)
             engine.press(0x1E)                       # now & (US Shift+7), as on the Mac
             self.assertEqual(self.link.events[-3:], [("+", SHIFT), ("wait", 0.012), ("+", 0x24)])
+            engine.release(0x1E)
+            options.write_text(json.dumps({"digits_first": False, "capitals_first": False}))
+            os.utime(options, ns=(2, 2))
+            engine.option_checked = float("-inf")
+            engine.service()
+            self.assertFalse(engine.capitals_first)
+            engine.press(0x14)                       # A key alone: small a (US Shift+A)
+            self.assertEqual(self.link.events[-3:], [("+", SHIFT), ("wait", 0.012), ("+", 0x04)])
 
     def test_minimum_hold(self):
         self.engine.MINIMUM_HOLD = 10

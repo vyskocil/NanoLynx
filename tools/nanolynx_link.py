@@ -770,18 +770,20 @@ class Binding:
 
 
 def bind_key(usage: int, chars: CharTable, shift: bool, altgr: bool, ctrl: bool,
-             digits_first: bool = True) -> Binding | None:
+             digits_first: bool = True, capitals_first: bool = True) -> Binding | None:
     if usage in SPECIAL_USAGES or usage not in chars:
         return Binding({usage}, False, tr("key 0x{usage:02x}", usage=usage))
     table = chars[usage]
     base = table.get((False, False), "")
     if not altgr and len(base) == 1 and "a" <= base.lower() <= "z":
-        # A Lynx letter: no Shift is the capital, Shift the small letter.
+        # A Lynx letter: no Shift is the capital, Shift the small letter. With
+        # capitals_first off, the other way round, as on this computer.
         letter = 0x04 + ord(base.lower()) - ord("a")
         if ctrl:
             return Binding({letter}, False, f"Ctrl+{base.upper()}")
-        return Binding({letter, MOD_LSHIFT} if shift else {letter}, True,
-                       base.lower() if shift else base.upper())
+        small = shift == capitals_first
+        return Binding({letter, MOD_LSHIFT} if small else {letter}, True,
+                       base.lower() if small else base.upper())
     if altgr:
         char = table.get((shift, True), "")
     else:
@@ -809,10 +811,11 @@ class KeyboardEngine:
     MINIMUM_HOLD = 0.085
 
     def __init__(self, link, chars: CharTable, digits_first: bool = True,
-                 option_file: Path | None = None):
+                 option_file: Path | None = None, capitals_first: bool = True):
         self.link = link
         self.chars = chars
         self.digits_first = digits_first
+        self.capitals_first = capitals_first
         # NanoLynx Assistant rewrites this file when an option changes: it is
         # read again while the keyboard runs, so the change applies at once.
         self.option_file = option_file
@@ -836,7 +839,8 @@ class KeyboardEngine:
                 sys.platform == "darwin" and MOD_LALT in self.modifiers)
             ctrl = bool(self.modifiers & {MOD_LCTRL, MOD_RCTRL}) and not (
                 os.name == "nt" and MOD_RALT in self.modifiers)
-            binding = bind_key(usage, self.chars, shift, altgr, ctrl, self.digits_first)
+            binding = bind_key(usage, self.chars, shift, altgr, ctrl, self.digits_first,
+                               self.capitals_first)
             if binding is None:
                 return
             self.active[usage] = (binding, time.monotonic())
@@ -876,6 +880,11 @@ class KeyboardEngine:
             self.digits_first = digits_first
             print(tr("Number row: digits without Shift.") if digits_first
                   else tr("Number row: as on this computer."), flush=True)
+        capitals_first = bool(options.get("capitals_first", self.capitals_first))
+        if capitals_first != self.capitals_first:
+            self.capitals_first = capitals_first
+            print(tr("Letters: capitals without Shift.") if capitals_first
+                  else tr("Letters: small letters without Shift."), flush=True)
 
     def service(self) -> None:
         if self.option_file is not None and time.monotonic() - self.option_checked > 0.2:
@@ -934,7 +943,7 @@ def keyboard_banner() -> None:
 
 
 def interactive_keyboard_mac(link: NanoLynxLink, digits_first: bool, stop_file: Path | None,
-                             option_file: Path | None = None) -> None:
+                             option_file: Path | None = None, capitals_first: bool = True) -> None:
     try:
         from pynput import keyboard
     except ImportError:
@@ -949,7 +958,7 @@ def interactive_keyboard_mac(link: NanoLynxLink, digits_first: bool, stop_file: 
                 python=sys.executable))
     except ImportError:
         pass
-    engine = KeyboardEngine(link, mac_char_table(), digits_first, option_file)
+    engine = KeyboardEngine(link, mac_char_table(), digits_first, option_file, capitals_first)
     events: queue.Queue[tuple[bool, int]] = queue.Queue()
 
     def usage_of(key) -> int | None:
@@ -997,10 +1006,10 @@ def interactive_keyboard_mac(link: NanoLynxLink, digits_first: bool, stop_file: 
 
 
 def interactive_keyboard_windows(link: NanoLynxLink, digits_first: bool, stop_file: Path | None,
-                                 option_file: Path | None = None) -> None:
+                                 option_file: Path | None = None, capitals_first: bool = True) -> None:
     import msvcrt
     keymap, chars = windows_keymap()
-    engine = KeyboardEngine(link, chars, digits_first, option_file)
+    engine = KeyboardEngine(link, chars, digits_first, option_file, capitals_first)
     get_state = ctypes.windll.user32.GetAsyncKeyState
     down = {vk for vk in keymap if get_state(vk) & 0x8000}
     keyboard_banner()
@@ -1023,11 +1032,11 @@ def interactive_keyboard_windows(link: NanoLynxLink, digits_first: bool, stop_fi
 
 
 def interactive_keyboard(link: NanoLynxLink, digits_first: bool, stop_file: Path | None,
-                         option_file: Path | None = None) -> None:
+                         option_file: Path | None = None, capitals_first: bool = True) -> None:
     if os.name == "nt":
-        interactive_keyboard_windows(link, digits_first, stop_file, option_file)
+        interactive_keyboard_windows(link, digits_first, stop_file, option_file, capitals_first)
     elif sys.platform == "darwin":
-        interactive_keyboard_mac(link, digits_first, stop_file, option_file)
+        interactive_keyboard_mac(link, digits_first, stop_file, option_file, capitals_first)
     else:
         raise RuntimeError(tr("The remote keyboard supports macOS and Windows."))
 
@@ -1040,14 +1049,14 @@ def host_char_table() -> CharTable:
     raise RuntimeError(tr("The keyboard layout can be read on macOS and Windows."))
 
 
-def print_keymap(digits_first: bool) -> None:
+def print_keymap(digits_first: bool, capitals_first: bool = True) -> None:
     chars = host_char_table()
     names = {usage: chars[usage][(False, False)] for usage in chars}
     print(tr("key   alone  Shift  AltGr/Option  Shift+AltGr"))
     for usage in sorted(set(chars) - MODIFIERS):
         cells = []
         for shift, altgr in ((False, False), (True, False), (False, True), (True, True)):
-            binding = bind_key(usage, chars, shift, altgr, False, digits_first)
+            binding = bind_key(usage, chars, shift, altgr, False, digits_first, capitals_first)
             cells.append("-" if binding is None else binding.text)
         print(f"{names[usage] or hex(usage):5s} {cells[0]:6s} {cells[1]:6s} {cells[2]:13s} {cells[3]}")
 
@@ -1064,9 +1073,11 @@ def main() -> int:
     for sub in (keyboard, keymap):
         sub.add_argument("--shifted-digits", action="store_true",
                          help="the number row as on this computer (digits with Shift if AZERTY)")
+        sub.add_argument("--small-letters", action="store_true",
+                         help="letters give small letters without Shift, capitals with Shift")
     keyboard.add_argument("--stop-file", type=Path, help="stop when this file appears")
     keyboard.add_argument("--option-file", type=Path,
-                          help='JSON options read again while running: {"digits_first": true}')
+                          help='JSON options read again while running: {"digits_first": true, "capitals_first": true}')
     sd_list = commands.add_parser("sd-list", help="list a folder of NanoQL/Drive1")
     sd_list.add_argument("path", nargs="?", default="")
     sd_list.add_argument("--json", action="store_true")
@@ -1086,7 +1097,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.command == "keymap":
-        print_keymap(not args.shifted_digits)
+        print_keymap(not args.shifted_digits, not args.small_letters)
         return 0
     if args.command == "fpga-flash" and not args.yes:
         if input(tr("Replace the bitstream in the FPGA Flash? [y/N] ")).strip().lower() not in ("y", "o", "yes", "oui"):
@@ -1103,7 +1114,8 @@ def main() -> int:
             entries = link.filesystem_list("")
             print(tr("microSD NanoQL/Drive1: {count} entries.", count=len(entries)))
         elif args.command == "keyboard":
-            interactive_keyboard(link, not args.shifted_digits, args.stop_file, args.option_file)
+            interactive_keyboard(link, not args.shifted_digits, args.stop_file, args.option_file,
+                                 not args.small_letters)
             print(tr("NanoLynx keyboard stopped."), flush=True)
         elif args.command == "sd-list":
             if args.create and args.path:
