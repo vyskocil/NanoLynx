@@ -32,8 +32,8 @@ Shaeon, maintenu par alanswx).
 | Cassette | `.TAP` et `.WAV` lus directement depuis la microSD, moteur piloté par le Lynx, turbo 4x |
 | Disquette | `.LDF` (WD1793, 96K) |
 | Clavier / joysticks | USB via le BL616, QWERTY ou AZERTY ; clavier de l'ordinateur par NanoLynx Assistant ; deux joysticks USB |
-| Compilation | Gowin EDA 1.9.12.04 : bitstream généré ; 48 MHz respecté, la ligne de diagnostic HDMI corrigée reste à recompiler (voir ci-dessous) |
-| Matériel | fonctionne sur la carte depuis le 4 décembre 2026 : Lynx 48K, 96K et 96K Scorpion, menu F12, clavier USB, jeux `.TAP`, disquettes ; `.WAV` et la vidéo ligne par ligne (5 décembre) pas encore essayés sur carte |
+| Compilation | Gowin EDA 1.9.12.04 : bitstream généré, timing respecté dans tous les domaines (voir ci-dessous) |
+| Matériel | fonctionne sur la carte depuis le 4 décembre 2026 : Lynx 48K, 96K et 96K Scorpion, menu F12, clavier USB, joystick USB sur le hub (Pengo), jeux `.TAP`, disquettes, vidéo ligne par ligne (5 décembre) ; `.WAV` pas encore essayé sur carte |
 
 Le Lynx 128K n'est pas encore inclus. Ses 64 Kio de mémoire vidéo demandent 32 blocs BSRAM ; depuis
 que l'image HDMI est dessinée ligne par ligne, le tampon d'image (12 blocs) a disparu et cette place
@@ -119,7 +119,7 @@ firmware : seul le bitstream du FPGA change d'une machine à l'autre.
 | Display › Tape info | On (défaut) / Off : nom du fichier suivant sur la cassette et commande à taper ; la ligne s'efface 10 s après son dernier changement et revient pendant la lecture |
 | Display › Debug | ligne de diagnostic en bas de l'écran (voir « Mise au point sur carte ») |
 | Input › USB keyboard | QWERTY (touches à la place du Lynx) / AZERTY (caractères inscrits) |
-| Input › Swap joysticks | |
+| Input › Swap joysticks | Off (défaut) / On : échange les deux joysticks du Lynx. Avec un seul joystick USB, il faut parfois l'activer pour que le jeu le voie : c'est le cas de Pengo |
 | Audio › Tape audio | entendre la bande pendant le chargement |
 
 F9 ou F10 réinitialisent le Lynx (avec le firmware NanoQL, F9 met en pause ; utilisez F10).
@@ -280,9 +280,9 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
 
   | Ressource | Utilisation |
   |---|---:|
-  | Logique | 14 632 / 20 736 (71 %) |
-  | Registres | 5 759 / 15 915 (37 %) |
-  | BSRAM | 24 / 46 (53 %) |
+  | Logique | 14 694 / 20 736 (71 %) |
+  | Registres | 6 077 / 15 915 (39 %) |
+  | BSRAM | 25 / 46 (55 %) |
   | rPLL | 2 / 2 |
 
   Compilation du 5 décembre 2026, avec la vidéo ligne par ligne. Le rendu HDMI n'utilise que 342 LUT,
@@ -303,8 +303,9 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
   corrections (compilation du 5 décembre, 16 h 25), le domaine 48 MHz passe à 48,32 MHz (20 niveaux
   de logique) ; la logique reste à 71 % et la BSRAM à 25 / 46. Seule la ligne de diagnostic manquait
   encore 1,36 ns à 74,25 MHz : elle prend maintenant sa colonne deux pixels à l'avance et en registre
-  avant de chercher le caractère (image identique en simulation), à confirmer par la prochaine
-  compilation.
+  avant de chercher le caractère (image identique en simulation). Compilation du 5 décembre, 17 h 21 :
+  aucun chemin en échec ; 49,83 MHz pour le domaine à 48 MHz (19 niveaux de logique), 77,0 MHz pour
+  le domaine HDMI à 74,25 MHz, pire marge +0,49 ns.
 
 | Fichier | Origine |
 |---|---|
@@ -429,8 +430,8 @@ maintained by alanswx).
 | Tape | `.TAP` and `.WAV` read straight from the microSD, motor driven by the Lynx, 4x turbo |
 | Disk | `.LDF` (WD1793, 96K) |
 | Keyboard / joysticks | USB through the BL616, QWERTY or AZERTY; the computer's keyboard through NanoLynx Assistant; two USB joysticks |
-| Build | Gowin EDA 1.9.12.04: bitstream generated; 48 MHz met, the corrected HDMI debug line still to rebuild (see below) |
-| Hardware | runs on the board since 4 December 2026: Lynx 48K, 96K and 96K Scorpion, F12 menu, USB keyboard, `.TAP` games, disks; `.WAV` and the line-by-line video (5 December) not yet tried on the board |
+| Build | Gowin EDA 1.9.12.04: bitstream generated, timing met in every domain (see below) |
+| Hardware | runs on the board since 4 December 2026: Lynx 48K, 96K and 96K Scorpion, F12 menu, USB keyboard, USB joystick on the hub (Pengo), `.TAP` games, disks, line-by-line video (5 December); `.WAV` not yet tried on the board |
 
 The Lynx 128K is not included yet. Its 64 KiB of video memory need 32 BSRAM blocks; since the HDMI
 picture is drawn line by line, the frame buffer (12 blocks) is gone and that room exists (see the
@@ -516,7 +517,7 @@ firmware: only the FPGA bitstream changes from one machine to the other.
 | Display › Tape info | On (default) / Off: name of the next file on the tape and the command to type; the line clears 10 s after its last change and comes back during loading |
 | Display › Debug | diagnostic line at the bottom of the screen (see "Debugging on the board") |
 | Input › USB keyboard | QWERTY (keys in the Lynx's places) / AZERTY (printed characters) |
-| Input › Swap joysticks | |
+| Input › Swap joysticks | Off (default) / On: swaps the Lynx's two joysticks. With a single USB joystick, it sometimes has to be on for the game to see it: Pengo needs it |
 | Audio › Tape audio | hear the tape while loading |
 
 F9 or F10 reset the Lynx (with the NanoQL firmware, F9 pauses; use F10).
@@ -672,9 +673,9 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
 
   | Resource | Use |
   |---|---:|
-  | Logic | 14,632 / 20,736 (71 %) |
-  | Registers | 5,759 / 15,915 (37 %) |
-  | BSRAM | 24 / 46 (53 %) |
+  | Logic | 14,694 / 20,736 (71 %) |
+  | Registers | 6,077 / 15,915 (39 %) |
+  | BSRAM | 25 / 46 (55 %) |
   | rPLL | 2 / 2 |
 
   Build of 5 December 2026, with the line-by-line video. The HDMI renderer uses only 342 LUTs,
@@ -694,7 +695,8 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
   fixes (build of 5 December, 16:25), the 48 MHz domain reaches 48.32 MHz (20 logic levels); logic
   stays at 71 % and BSRAM at 25 / 46. Only the debug line still missed by 1.36 ns at 74.25 MHz: it
   now takes its column two pixels ahead and registers it before looking up the character (same
-  picture in simulation), to be confirmed by the next build.
+  picture in simulation). Build of 5 December, 17:21: no failing path; 49.83 MHz for the 48 MHz
+  domain (19 logic levels), 77.0 MHz for the 74.25 MHz HDMI domain, worst slack +0.49 ns.
 
 | File | Origin |
 |---|---|
