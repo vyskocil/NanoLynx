@@ -283,11 +283,14 @@ module nanolynx_top (
     );
 
     //=== SDRAM: ROM image and user RAM ==========================================================
-    // byte 000000-00FFFF  ROM image (lynx_boot.rom, 8 pages of 8 KiB)
-    // byte 010000-01FFFF  bank 1 user RAM (48K: 16 KiB of it, 96K: 64 KiB)
+    // byte 000000-017FFF  ROM image (lynx_boot.rom: 48K / 96K pages 0-7, 128K pages 8-11)
+    // byte 020000-02FFFF  bank 1 user RAM (48K: 16 KiB of it, 96K / 128K: 64 KiB)
+    // byte 030000-03FFFF  bank 4 RAM (128K)
 
-    wire        mem_rom_rd, mem_ram_rd, mem_ram_wr;
-    wire [15:0] mem_rom_addr, mem_ram_addr;
+    wire        mem_rom_rd, mem_ram_rd, mem_ram_rd4;
+    wire [1:0]  mem_ram_wr;
+    wire [16:0] mem_rom_addr;
+    wire [15:0] mem_ram_addr;
     wire [7:0]  mem_wdata, mem_q;
     wire        mem_wait_n;
     wire        sdram_ready;
@@ -303,9 +306,9 @@ module nanolynx_top (
         .clk(clk_sys),
         .reset(sys_reset),
         .cpu_rd(mem_rom_rd || mem_ram_rd),
-        .cpu_rd_addr(mem_rom_rd ? {7'd0, mem_rom_addr} : {7'd1, mem_ram_addr}),
+        .cpu_rd_addr(mem_rom_rd ? {6'd0, mem_rom_addr} : {5'd0, 1'b1, mem_ram_rd4, mem_ram_addr}),
         .cpu_wr(mem_ram_wr),
-        .cpu_wr_addr({7'd1, mem_ram_addr}),
+        .cpu_wr_addr({5'd0, 1'b1, 1'b0, mem_ram_addr}),
         .cpu_wdata(mem_wdata),
         .cpu_q(mem_q),
         .cpu_wait_n(mem_wait_n),
@@ -331,7 +334,7 @@ module nanolynx_top (
         .init_done(sdram_ready)
     );
 
-    wire       rom_loading, rom_loaded, rom_failed, rom_missing;
+    wire       rom_loading, rom_loaded, rom_failed, rom_missing, rom_has_128k;
     wire [7:0] rom_progress;
 
     lynx_rom_loader rom_loader (
@@ -360,14 +363,17 @@ module nanolynx_top (
         .loaded(rom_loaded),
         .failed(rom_failed),
         .missing(rom_missing),
-        .sector_progress(rom_progress)
+        .sector_progress(rom_progress),
+        .has_128k(rom_has_128k)
     );
 
     //=== Lynx reset and settings ================================================================
     // Model and CAS blanking are taken at reset (the menu applies them with
     // a reset, as Lynx48_MiSTer's "Apply and reset").
 
-    wire lynx_reset_req = sys_reset || !sdram_ready || !rom_loaded ||
+    // a Lynx 128K needs a ROM image with its pages (96 KiB lynx_boot.rom)
+    wire no_128k_rom = (cfg_model == 2'd3) && !rom_has_128k;
+    wire lynx_reset_req = sys_reset || !sdram_ready || !rom_loaded || no_128k_rom ||
                           (cfg_system_reset != 2'd0) || kbd_reset;
 
     reg [14:0] lynx_reset_count = 15'h7fff;
@@ -450,7 +456,7 @@ module nanolynx_top (
         .clock     (clk_sys),
         .rewind    (tape_rewind),
         .cpu_ce    (cpu_ce),
-        .m128      (1'b0),
+        .m128      (model == 2'd3),
         .play      (motor),
         .speed     (tape_speed),
         .size      (tap_loaded ? tape_size : 25'd0),
@@ -471,7 +477,7 @@ module nanolynx_top (
         .clock     (clk_sys),
         .rewind    (tape_rewind),
         .cpu_ce    (cpu_ce),
-        .m128      (1'b0),
+        .m128      (model == 2'd3),
         .play      (motor),
         .size      (wav_loaded ? tape_size : 25'd0),
         .rd_addr   (wav_addr),
@@ -547,9 +553,11 @@ module nanolynx_top (
     wire       ce_pix, lynx_hs, lynx_vs, lynx_hblank, lynx_vblank;
     wire       vid_de, vid_altg;
     wire [13:0] vid_ma, vid_a2, vid_a3;
+    wire [14:0] vid_a4;
+    wire        vid_m128;
     wire [19:0] vid_regs;
     wire [1:0]  vid_off;
-    wire [7:0]  vid_q2, vid_q3;
+    wire [7:0]  vid_q2, vid_q3, vid_q4;
     wire [5:0] sound;
     wire [15:0] dbg_pc;
     wire        dbg_irq, dbg_de;
@@ -565,6 +573,7 @@ module nanolynx_top (
         .rom_rd      (mem_rom_rd),
         .rom_addr    (mem_rom_addr),
         .ram_rd      (mem_ram_rd),
+        .ram_rd4     (mem_ram_rd4),
         .ram_wr      (mem_ram_wr),
         .ram_addr    (mem_ram_addr),
         .ram_wdata   (mem_wdata),
@@ -606,6 +615,9 @@ module nanolynx_top (
         .vid_q2      (vid_q2),
         .vid_a3      (vid_a3),
         .vid_q3      (vid_q3),
+        .vid_a4      (vid_a4),
+        .vid_q4      (vid_q4),
+        .vid_m128    (vid_m128),
         .dbg_pc      (dbg_pc),
         .dbg_irq     (dbg_irq),
         .dbg_de      (dbg_de),
@@ -679,6 +691,7 @@ module nanolynx_top (
     localparam [3:0] BOOT_LOADING     = 4'd4;
     localparam [3:0] BOOT_ROM_FAILED  = 4'd5;
     localparam [3:0] BOOT_RESET_HELD  = 4'd6;
+    localparam [3:0] BOOT_NO_128K     = 4'd7;
 
     reg [3:0] boot_status;
     always @(*) begin
@@ -688,6 +701,8 @@ module nanolynx_top (
             boot_status = BOOT_ROM_FAILED;
         else if (rom_loading)
             boot_status = BOOT_LOADING;
+        else if (rom_loaded && no_128k_rom)
+            boot_status = BOOT_NO_128K;
         else if (rom_loaded)
             boot_status = BOOT_RESET_HELD;
         else if (!companion_wait_timer[26])
@@ -697,7 +712,7 @@ module nanolynx_top (
         else
             boot_status = BOOT_ROM_MISSING;
     end
-    wire boot_screen = !rom_loaded || reset_hold_timer[27];
+    wire boot_screen = !rom_loaded || no_128k_rom || reset_hold_timer[27];
 
     //=== video and audio ========================================================================
 
@@ -716,7 +731,7 @@ module nanolynx_top (
     wire [10:0] hdmi_x;
     wire [9:0]  hdmi_y;
     wire [10:0] hdmi_line_width;
-    wire        hdmi_locked;
+    wire        hdmi_locked, hdmi_m128;
     wire [23:0] lynx_rgb, boot_rgb, text_rgb, debug_rgb, osd_rgb;
 
     lynx_video_hdmi video (
@@ -735,8 +750,12 @@ module nanolynx_top (
         .vram_q2   (vid_q2),
         .vram_a3   (vid_a3),
         .vram_q3   (vid_q3),
+        .vram_a4   (vid_a4),
+        .vram_q4   (vid_q4),
+        .lynx_m128 (vid_m128),
         .line_width(hdmi_line_width),
         .locked    (hdmi_locked),
+        .frame_m128(hdmi_m128),
         .x         (hdmi_x),
         .y         (hdmi_y),
         .rgb       (lynx_rgb)
@@ -797,6 +816,7 @@ module nanolynx_top (
         .reset(hdmi_reset),
         .video_60hz(video_mode == 2'd1),
         .video_lynx(video_mode == 2'd0),
+        .video_lynx128(hdmi_m128),
         .line_width(hdmi_line_width),
         .rgb(osd_rgb),
         .sound(lynx_reset ? 6'd32 : sound),

@@ -19,7 +19,7 @@ set_clock_groups -asynchronous -group [get_clocks {clk_sys clk_sdram}] -group [g
 // Z80 core: its registers only move on the CPU clock enable, at most one clock in three
 // (16 MHz turbo; one in twelve at 4 MHz), so paths between them have three clocks.
 // Flip-flop pins only (Q to D / CE): get_cells would also take ALU cells, which Gowin refuses.
-set_multicycle_path -from [get_pins {lynx/lynx48/cpu/Cpu/u/u0/*/Q}] -to [get_pins {lynx/lynx48/cpu/Cpu/u/u0/*/D}] -setup -end 3
-set_multicycle_path -from [get_pins {lynx/lynx48/cpu/Cpu/u/u0/*/Q}] -to [get_pins {lynx/lynx48/cpu/Cpu/u/u0/*/D}] -hold -end 2
-set_multicycle_path -from [get_pins {lynx/lynx48/cpu/Cpu/u/u0/*/Q}] -to [get_pins {lynx/lynx48/cpu/Cpu/u/u0/*/CE}] -setup -end 3
-set_multicycle_path -from [get_pins {lynx/lynx48/cpu/Cpu/u/u0/*/Q}] -to [get_pins {lynx/lynx48/cpu/Cpu/u/u0/*/CE}] -hold -end 2
+set_multicycle_path -from [get_pins {lynx/cpu/Cpu/u/u0/*/Q}] -to [get_pins {lynx/cpu/Cpu/u/u0/*/D}] -setup -end 3
+set_multicycle_path -from [get_pins {lynx/cpu/Cpu/u/u0/*/Q}] -to [get_pins {lynx/cpu/Cpu/u/u0/*/D}] -hold -end 2
+set_multicycle_path -from [get_pins {lynx/cpu/Cpu/u/u0/*/Q}] -to [get_pins {lynx/cpu/Cpu/u/u0/*/CE}] -setup -end 3
+set_multicycle_path -from [get_pins {lynx/cpu/Cpu/u/u0/*/Q}] -to [get_pins {lynx/cpu/Cpu/u/u0/*/CE}] -hold -end 2

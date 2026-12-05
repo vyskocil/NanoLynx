@@ -18,6 +18,7 @@ module lynx_boot_status (
     localparam [3:0] STATUS_LOADING     = 4'd4;
     localparam [3:0] STATUS_ROM_FAILED  = 4'd5;
     localparam [3:0] STATUS_RESET_HELD  = 4'd6;
+    localparam [3:0] STATUS_NO_128K     = 4'd7;
 
     function automatic [7:0] message_char;
         input [3:0] message_status;
@@ -64,7 +65,13 @@ module lynx_boot_status (
                         if (line == 3'd1)
                             text = {"ROM LOAD OR VERIFY FAILED", {7{8'h20}}};
                         else if (line == 3'd2)
-                            text = {"USE A ROM UP TO 64 KIB", {10{8'h20}}};
+                            text = {"USE A ROM UP TO 96 KIB", {10{8'h20}}};
+                    end
+                    STATUS_NO_128K: begin
+                        if (line == 3'd1)
+                            text = {"THIS ROM HAS NO LYNX 128K", {7{8'h20}}};
+                        else if (line == 3'd2)
+                            text = {"USE THE 96 KIB LYNX ROM", {9{8'h20}}};
                     end
                     default: begin
                         if (line == 3'd1)

@@ -1,5 +1,5 @@
 // End-to-end simulation of the NanoLynx machine path:
-//   fake microSD (boot.rom) -> lynx_rom_loader -> lynx_sdram -> SDRAM model
+//   fake microSD (lynx_boot.rom = boot.rom + boot1.rom) -> lynx_rom_loader -> lynx_sdram -> SDRAM model
 //   -> lynx_machine (Z80 with WAIT states, 6845, video) -> PPM frames
 // Run with sim/run_boot.sh. Plusargs: +model=0|1|2 +turbo=0|1 +frames=N
 // +keys=<text typed after frame 60>, +usb=<text typed on an AZERTY USB keyboard>.
@@ -28,14 +28,25 @@ module tb_lynx_boot;
     wire sys_reset = sys_reset_count != 0;
 
     //--- fake FPGA Companion microSD (slot 0 only) -------------------------------------------
-    reg  [7:0]  rom_file [0:65535];
-    integer     rom_fd, rom_size;
+    // lynx_boot.rom: Lynx48_MiSTer's boot.rom (64 KiB), then boot1.rom (128K, 32 KiB);
+    // +rom64=1 leaves out the 128K part
+    reg  [7:0]  rom_file [0:98303];
+    reg  [7:0]  rom128 [0:32767];
+    integer     rom_fd, rom_size, rom128_size, rom_i, rom64_arg;
     initial begin
         rom_fd = $fopen("../Lynx48_MiSTer/roms/boot.rom", "rb");
         if (rom_fd == 0) begin $display("boot.rom not found"); $finish; end
         rom_size = $fread(rom_file, rom_fd);
         $fclose(rom_fd);
-        $display("boot.rom: %0d bytes", rom_size);
+        if (!$value$plusargs("rom64=%d", rom64_arg)) rom64_arg = 0;
+        rom_fd = $fopen("../Lynx48_MiSTer/roms/boot1.rom", "rb");
+        if (rom_fd != 0 && rom64_arg == 0 && rom_size == 65536) begin
+            rom128_size = $fread(rom128, rom_fd);
+            for (rom_i = 0; rom_i < rom128_size; rom_i = rom_i + 1) rom_file[65536 + rom_i] = rom128[rom_i];
+            rom_size = rom_size + rom128_size;
+        end
+        if (rom_fd != 0) $fclose(rom_fd);
+        $display("lynx_boot.rom: %0d bytes", rom_size);
     end
 
     wire        sd_read_start;
@@ -65,7 +76,7 @@ module tb_lynx_boot;
             if (sd_count[0] && sd_count < 10'd1023 + 1) begin
                 sd_byte_valid <= 1'b1;
                 sd_byte_addr <= sd_count[9:1];
-                sd_byte <= rom_file[{sd_sector[6:0], sd_count[9:1]}];
+                sd_byte <= rom_file[{sd_sector[7:0], sd_count[9:1]}];
             end
             if (sd_count == 10'd1023) begin sd_busy <= 1'b0; sd_done <= 1'b1; end
         end
@@ -85,8 +96,10 @@ module tb_lynx_boot;
         .sd_dqm(sdram_dqm), .sd_dq(sdram_dq)
     );
 
-    wire        mem_rom_rd, mem_ram_rd, mem_ram_wr, mem_wait_n;
-    wire [15:0] mem_rom_addr, mem_ram_addr;
+    wire        mem_rom_rd, mem_ram_rd, mem_ram_rd4, mem_wait_n;
+    wire [1:0]  mem_ram_wr;
+    wire [16:0] mem_rom_addr;
+    wire [15:0] mem_ram_addr;
     wire [7:0]  mem_wdata, mem_q;
     wire        ld_req, ld_we, ld_ready, ld_valid, ld_done;
     wire [21:0] ld_addr;
@@ -96,8 +109,8 @@ module tb_lynx_boot;
     lynx_sdram sdram (
         .clk(clk), .reset(sys_reset),
         .cpu_rd(mem_rom_rd || mem_ram_rd),
-        .cpu_rd_addr(mem_rom_rd ? {7'd0, mem_rom_addr} : {7'd1, mem_ram_addr}),
-        .cpu_wr(mem_ram_wr), .cpu_wr_addr({7'd1, mem_ram_addr}), .cpu_wdata(mem_wdata),
+        .cpu_rd_addr(mem_rom_rd ? {6'd0, mem_rom_addr} : {5'd0, 1'b1, mem_ram_rd4, mem_ram_addr}),
+        .cpu_wr(mem_ram_wr), .cpu_wr_addr({5'd0, 1'b1, 1'b0, mem_ram_addr}), .cpu_wdata(mem_wdata),
         .cpu_q(mem_q), .cpu_wait_n(mem_wait_n),
         .sys_req(ld_req), .sys_we(ld_we), .sys_addr(ld_addr), .sys_ds(ld_ds), .sys_wdata(ld_wdata),
         .sys_ready(ld_ready), .sys_data_valid(ld_valid), .sys_data(ld_data), .sys_write_done(ld_done),
@@ -328,7 +341,7 @@ module tb_lynx_boot;
     integer     dsk_wait = 0, dsk_n = 0, dsk_reads = 0, dsk_writes = 0, disklog_arg;
     initial if (!$value$plusargs("disklog=%d", disklog_arg)) disklog_arg = 0;
     // WD1793 commands (+disklog=N): register 0 writes
-    always @(posedge clk) if (disklog_arg != 0 && lynx.pe04M && lynx.fdcW && lynx.fdcA == 2'd0)
+    always @(posedge clk) if (disklog_arg != 0 && lynx.pe_cpu && lynx.fdcW && lynx.fdcA == 2'd0)
         $display("[f%0d] WD1793 command %02h (track reg %0d, sector reg %0d)", frame, lynx.fdcD,
                  lynx.wd1793.wdreg_track, lynx.wd1793.wdreg_sector);
 
@@ -436,15 +449,17 @@ module tb_lynx_boot;
     wire ce_pix, hs, vs, hb, vb, motor, cpu_ce;
     wire vid_de, vid_altg;
     wire [13:0] vid_ma, vid_a2, vid_a3;
+    wire [14:0] vid_a4;
+    wire        vid_m128;
     wire [19:0] vid_regs;
     wire [1:0] vid_off;
-    wire [7:0] vid_q2, vid_q3;
+    wire [7:0] vid_q2, vid_q3, vid_q4;
     wire [5:0] sound;
     wire [2:0] tape_speed;
 
     lynx_machine lynx (
         .clock(clk), .reset(lynx_reset), .model(model), .casM(1'b1), .turbo(turbo || tap_turbo), .pause(1'b0),
-        .rom_rd(mem_rom_rd), .rom_addr(mem_rom_addr), .ram_rd(mem_ram_rd), .ram_wr(mem_ram_wr),
+        .rom_rd(mem_rom_rd), .rom_addr(mem_rom_addr), .ram_rd(mem_ram_rd), .ram_rd4(mem_ram_rd4), .ram_wr(mem_ram_wr),
         .ram_addr(mem_ram_addr), .ram_wdata(mem_wdata), .mem_q(mem_q), .wait_n(mem_wait_n),
         .row(row), .col(col), .esc(usb_mode ? hid_esc : !key[0][6]), .joy0(8'hff), .joy1(8'hff),
         .tape_in(tap_tape), .motor(motor), .cpu_ce(cpu_ce), .tape_speed(tape_speed),
@@ -453,7 +468,8 @@ module tb_lynx_boot;
         .sd_buff_wr(dsk_valid), .fdc_busy(fdc_busy),
         .sound(sound), .ce_pix(ce_pix), .HSync(hs), .VSync(vs), .HBlank(hb), .VBlank(vb),
         .vid_de(vid_de), .vid_ma(vid_ma), .vid_regs(vid_regs), .vid_altg(vid_altg), .vid_off(vid_off),
-        .vid_clk(clk_hdmi), .vid_a2(vid_a2), .vid_q2(vid_q2), .vid_a3(vid_a3), .vid_q3(vid_q3)
+        .vid_clk(clk_hdmi), .vid_a2(vid_a2), .vid_q2(vid_q2), .vid_a3(vid_a3), .vid_q3(vid_q3),
+        .vid_a4(vid_a4), .vid_q4(vid_q4), .vid_m128(vid_m128)
     );
 
     //--- statistics --------------------------------------------------------------------------
@@ -461,9 +477,9 @@ module tb_lynx_boot;
     reg rd_d = 1'b0;
     always @(posedge clk) begin
         rd_d <= mem_rom_rd || mem_ram_rd;
-        if (lynx.ne04M && !mem_wait_n) wait_clocks = wait_clocks + 1;   // T-states stretched
+        if (lynx.ne_cpu && !mem_wait_n) wait_clocks = wait_clocks + 1;   // T-states stretched
         // the tape timebase must tick exactly when the T80 core advances
-        if (!lynx_reset && (lynx.cpu_ce != lynx.lynx48.cpu.Cpu.u.core_cen)) ce_mismatch = ce_mismatch + 1;
+        if (!lynx_reset && (lynx.cpu_ce != lynx.cpu.Cpu.u.core_cen)) ce_mismatch = ce_mismatch + 1;
         if ((mem_rom_rd || mem_ram_rd) && !rd_d) cpu_reads = cpu_reads + 1;
         if (rom_failed) begin $display("ROM verify FAILED"); $finish; end
     end
@@ -488,7 +504,8 @@ module tb_lynx_boot;
         .clk_sys(clk), .lynx_de(vid_de), .lynx_vsync(vs), .lynx_ma(vid_ma), .lynx_regs(vid_regs),
         .lynx_altg(vid_altg), .lynx_off(vid_off), .clk_hdmi(clk_hdmi), .reset(sys_reset),
         .video_mode(vmode_arg[1:0]), .video_wide(wide_arg[0]), .vram_a2(vid_a2), .vram_q2(vid_q2),
-        .vram_a3(vid_a3), .vram_q3(vid_q3), .line_width(hline_w), .locked(hlocked),
+        .vram_a3(vid_a3), .vram_q3(vid_q3), .vram_a4(vid_a4), .vram_q4(vid_q4), .lynx_m128(vid_m128),
+        .line_width(hline_w), .locked(hlocked), .frame_m128(),
         .x(hx), .y(hy), .rgb(hrgb)
     );
     lynx_boot_status hdmi_boot (
@@ -538,10 +555,10 @@ module tb_lynx_boot;
     end
 
     //--- frame capture -> PPM ----------------------------------------------------------------
-    reg [2:0] fb [0:65535];
+    reg [2:0] fb [0:131071];                      // 256 lines of 512 pixels (the 48K uses 256)
     reg hs_d = 0, vs_d = 0, line_had = 0;
-    reg [8:0] cx = 0, cy = 0, max_x = 0, max_y = 0;
-    integer frame = 0, fd, px, py;
+    reg [9:0] cx = 0, cy = 0, max_x = 0, max_y = 0;
+    integer frame = 0, fd, px, py, pw;
     reg [8*64-1:0] name;
 
     integer locklog_arg, lock_events = 0;
@@ -559,7 +576,9 @@ module tb_lynx_boot;
     reg [23:0] fword;
     always @(posedge clk_hdmi)
         if (hdmi_video.t2_v == 2'b11 && !hdmi_video.src_y[8]) begin
-            fword = hdmi_video.t2_in ? {hdmi_video.off2_s[1] ? 8'h00 : vid_q2, hdmi_video.green_t, hdmi_video.blue_t} : 24'h0;
+            fword = !hdmi_video.t2_in ? 24'h0 :
+                    hdmi_video.m128 ? {hdmi_video.red_t, hdmi_video.green_t, hdmi_video.blue_t} :
+                    {hdmi_video.off2_s[1] ? 8'h00 : vid_q2, hdmi_video.green_t, hdmi_video.blue_t};
             for (fk = 0; fk < 8; fk = fk + 1)
                 fb[{hdmi_video.src_y[7:0], hdmi_video.t2_col, 3'(fk)}] <= {fword[23 - fk], fword[15 - fk], fword[7 - fk]};
         end
@@ -580,10 +599,11 @@ module tb_lynx_boot;
             if (frame % 20 == 0 || frame == frames_arg) begin
                 $sformat(name, "sim/out/%0s_%0d.ppm", tag, frame);
                 fd = $fopen(name, "w");
-                $fwrite(fd, "P3\n256 256\n1\n");
+                pw = vid_m128 ? 512 : 256;
+                $fwrite(fd, "P3\n%0d 256\n1\n", pw);
                 for (py = 0; py < 256; py = py + 1)
-                    for (px = 0; px < 256; px = px + 1)
-                        $fwrite(fd, "%0d %0d %0d\n", fb[py*256+px][2], fb[py*256+px][1], fb[py*256+px][0]);
+                    for (px = 0; px < pw; px = px + 1)
+                        $fwrite(fd, "%0d %0d %0d\n", fb[py*512+px][2], fb[py*512+px][1], fb[py*512+px][0]);
                 $fclose(fd);
                 $display("[%0t] frame %0d: trace %h, %0dx%0d active, %0d CPU reads, %0d wait states, %0d cpu_ce mismatches, disk %0d/%0d",
                          $time, frame, lynx.dbg_trace, max_x, max_y, cpu_reads, wait_clocks, ce_mismatch, dsk_reads, dsk_writes);

@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """Prepare a microSD card for NanoLynx.
 
-Copies the Lynx ROM set (Lynx48_MiSTer's 64 KiB boot.rom) to the root of the
-card as lynx_boot.rom and creates Lynx/Tapes and Lynx/Disks for .TAP / .WAV
-and .LDF images, and with --blank-disks N some blank disks to write on.
+Writes the Lynx ROM set to the root of the card as lynx_boot.rom: Lynx48_MiSTer's
+64 KiB boot.rom (48K, 96K, Scorpion, LynxDOS) followed by its 32 KiB boot1.rom
+(Lynx 128K), 96 KiB. Without boot1.rom the card runs every model but the 128K.
+Also creates Lynx/Tapes and Lynx/Disks for .TAP / .WAV and .LDF images, and
+with --blank-disks N some blank disks to write on.
 The card must already be FAT32 (MBR) or exFAT. The same card can hold NanoQL:
 nothing is deleted, and NanoQL's files (QL.rom, IPC.rom, QSound.rom,
 nanoql.ini, NanoQL/...) are not touched. An existing, different lynx_boot.rom
 is only replaced with --force.
 
     python3 tools/prepare_sd_card.py /Volumes/NANOLYNX
-    python3 tools/prepare_sd_card.py /Volumes/NANOLYNX --rom path/to/boot.rom
+    python3 tools/prepare_sd_card.py /Volumes/NANOLYNX --rom path/to/boot.rom --rom128 path/to/boot1.rom
 """
 import argparse
 import pathlib
-import shutil
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -25,13 +26,16 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_ROM = ROOT.parent / "Lynx48_MiSTer" / "roms" / "boot.rom"
 CARD_ROM = "lynx_boot.rom"           # its name on the card, apart from NanoQL's ROMs
 
-PAGES = ["48K-1", "48K-2", "96K-1", "96K-2", "96K-3", "96K-3 Scorpion", "LynxDOS", "(empty)"]
+PAGES = ["48K-1", "48K-2", "96K-1", "96K-2", "96K-3", "96K-3 Scorpion", "LynxDOS", "(empty)",
+         "128K-1", "128K-2", "128K-3", "128K XDOS"]
 
 
 def describe(rom: bytes) -> str:
     lines = []
     for page, name in enumerate(PAGES):
         chunk = rom[page * 8192:(page + 1) * 8192]
+        if page >= 8 and len(rom) <= 65536:
+            break
         state = "absent" if not chunk else ("empty (FF)" if chunk.count(0xFF) == len(chunk) else "present")
         lines.append("  " + tr("page {page} {name:15s} {state}", page=page, name=name, state=tr(state)))
     return "\n".join(lines)
@@ -42,6 +46,8 @@ def main() -> int:
     parser.add_argument("card", type=pathlib.Path, help="mount point of the microSD card")
     parser.add_argument("--rom", type=pathlib.Path, default=DEFAULT_ROM,
                         help=f"ROM image (default: {DEFAULT_ROM})")
+    parser.add_argument("--rom128", type=pathlib.Path, default=None,
+                        help="Lynx 128K ROM, 32 KiB (default: boot1.rom next to --rom)")
     parser.add_argument("--force", action="store_true",
                         help=f"replace a different {CARD_ROM} already on the card")
     parser.add_argument("--blank-disks", type=int, default=0, metavar="N",
@@ -61,13 +67,28 @@ def main() -> int:
     if not 0 < len(rom) <= 65536:
         print(tr("{rom}: {size} bytes, NanoLynx accepts 1 to 65536", rom=args.rom, size=len(rom)), file=sys.stderr)
         return 1
+    rom128_path = args.rom128 or args.rom.with_name("boot1.rom")
+    if rom128_path.is_file():
+        rom128 = rom128_path.read_bytes()
+        if not 0 < len(rom128) <= 32768:
+            print(tr("{rom}: {size} bytes, NanoLynx accepts 1 to 32768", rom=rom128_path, size=len(rom128)),
+                  file=sys.stderr)
+            return 1
+        rom = rom.ljust(65536, b"\xff") + rom128
+    elif args.rom128:
+        print(tr("ROM not found: {rom}", rom=rom128_path), file=sys.stderr)
+        return 1
+    else:
+        print(tr("No boot1.rom next to {rom}: the Lynx 128K will not start.", rom=args.rom))
 
     target = args.card / CARD_ROM
-    if target.exists() and target.read_bytes() != rom and not args.force:
+    # a former 64 KiB lynx_boot.rom (the start of this one) is simply completed
+    existing = target.read_bytes() if target.exists() else None
+    if existing is not None and existing != rom[:len(existing)] and not args.force:
         print(tr("{target} already exists and differs from {rom}; nothing written (use --force to replace it)",
                  target=target, rom=args.rom), file=sys.stderr)
         return 1
-    shutil.copyfile(args.rom, target)
+    target.write_bytes(rom)
     for folder in ("Lynx/Tapes", "Lynx/Disks"):
         (args.card / folder).mkdir(parents=True, exist_ok=True)
 

@@ -1,6 +1,6 @@
 # NanoLynx
 
-Camputers Lynx 48K / 96K sur Sipeed Tang Nano 20K.
+Camputers Lynx 48K / 96K / 128K sur Sipeed Tang Nano 20K.
 
 ## Français
 
@@ -25,19 +25,21 @@ Shaeon, maintenu par alanswx).
 
 | | |
 |---|---|
-| Lynx 48K, 96K, 96K Scorpion | démarrent jusqu'au prompt BASIC en simulation, `PRINT 7-2` répond `5` |
-| Timing CPU | 4 MHz sans aucun état d'attente (vérifié en simulation) malgré la ROM et la RAM en SDRAM |
-| Vidéo | jusqu'à 256 x 256 (252 lignes pour la ROM, 256 pour certains jeux) → HDMI 1280 x 720 à 50 ou 60 Hz, dessiné ligne par ligne depuis la mémoire vidéo ; en 50 Hz, l'image HDMI suit exactement celle du Lynx (49,76 Hz) |
+| Lynx 48K, 96K, 96K Scorpion, 128K | démarrent jusqu'au prompt BASIC en simulation, `PRINT 7-2` répond `5` |
+| Timing CPU | Z80 à 4 MHz (48K, 96K) ou 6 MHz (128K) sans état d'attente (vérifié en simulation) malgré la ROM et la RAM en SDRAM |
+| Vidéo | jusqu'à 256 x 256 (128K : 512 x 256 ; 252 lignes pour la ROM, 256 pour certains jeux) → HDMI 1280 x 720 à 50 ou 60 Hz, dessiné ligne par ligne depuis la mémoire vidéo ; en 50 Hz, l'image HDMI suit exactement celle du Lynx (49,76 Hz, 128K : 50,08 Hz) |
 | Son | DAC 6 bits du Lynx (+ signal cassette en option) sur l'audio HDMI |
 | Cassette | `.TAP` et `.WAV` lus directement depuis la microSD, moteur piloté par le Lynx, turbo 4x |
-| Disquette | `.LDF` (WD1793, 96K) |
+| Disquette | `.LDF` (WD1793, 96K et 128K) |
 | Clavier / joysticks | USB via le BL616, QWERTY ou AZERTY ; clavier de l'ordinateur par NanoLynx Assistant ; deux joysticks USB |
 | Compilation | Gowin EDA 1.9.12.04 : bitstream généré, timing respecté dans tous les domaines (voir ci-dessous) |
-| Matériel | fonctionne sur la carte depuis le 4 décembre 2026 : Lynx 48K, 96K et 96K Scorpion, menu F12, clavier USB, joystick USB sur le hub (Pengo), jeux `.TAP`, disquettes, vidéo ligne par ligne (5 décembre) ; `.WAV` pas encore essayé sur carte |
+| Matériel | fonctionne sur la carte depuis le 4 décembre 2026 : Lynx 48K, 96K et 96K Scorpion, menu F12, clavier USB, joystick USB sur le hub (Pengo), jeux `.TAP`, disquettes, vidéo ligne par ligne et Lynx 128K (5 décembre) ; `.WAV` et cassettes / disquettes du 128K pas encore essayés sur carte |
 
-Le Lynx 128K n'est pas encore inclus. Ses 64 Kio de mémoire vidéo demandent 32 blocs BSRAM ; depuis
-que l'image HDMI est dessinée ligne par ligne, le tampon d'image (12 blocs) a disparu et cette place
-existe (voir la feuille de route).
+Le Lynx 128K (ajouté le 5 décembre 2026) vient du `lynx128` de Kyp, comme dans Lynx48_MiSTer : Z80 à
+6 MHz, 6845 à 1,5 MHz, 512 points par ligne, 64 Kio de mémoire vidéo (plans rouge, bleu, vert et vert
+alternatif), 64 Kio de RAM en banc 1 et 64 Kio en banc 4. Il partage avec le 48K / 96K le même Z80, le
+même 6845 et le contrôleur de disquette, ce qui le fait tenir dans la carte : sa mémoire vidéo occupe
+la place libérée par le rendu ligne par ligne.
 
 ### Matériel
 
@@ -77,8 +79,9 @@ existe (voir la feuille de route).
    alors NanoQL. Avec le firmware Sipeed d'origine du BL616, `openFPGALoader -b tangnano20k -f
    NanoLynx.fs` écrit aussi la Flash.
 
-4. **Ajouter le Lynx sur la microSD de NanoQL**, avec le jeu de ROM du Lynx (le `boot.rom` de 64 Kio
-   de Lynx48_MiSTer, copié sous le nom `lynx_boot.rom`) :
+4. **Ajouter le Lynx sur la microSD de NanoQL**, avec le jeu de ROM du Lynx : `lynx_boot.rom`
+   (96 Kio) réunit le `boot.rom` de Lynx48_MiSTer (64 Kio : 48K, 96K, Scorpion, LynxDOS) et son
+   `boot1.rom` (32 Kio : 128K) :
 
    ```bash
    python3 tools/prepare_sd_card.py /Volumes/NOM_DE_LA_CARTE
@@ -87,7 +90,9 @@ existe (voir la feuille de route).
    Au premier démarrage, l'écran indique `SELECT THE LYNX ROM` : `F12` → *Machine* → *ROM* →
    `lynx_boot.rom`. Le choix est enregistré dans `nanolynx.ini` et rechargé ensuite automatiquement.
    Une carte préparée par une version précédente porte encore `boot.rom` : choisissez
-   `lynx_boot.rom`, puis `boot.rom` peut être supprimé.
+   `lynx_boot.rom`, puis `boot.rom` peut être supprimé. Un `lynx_boot.rom` de 64 Kio fait tourner tous
+   les modèles sauf le 128K (l'écran indique alors `THIS ROM HAS NO LYNX 128K`) : relancez
+   `prepare_sd_card.py`, qui le complète.
 
 #### Une microSD pour NanoQL et NanoLynx
 
@@ -110,7 +115,7 @@ firmware : seul le bitstream du FPGA change d'une machine à l'autre.
 | Rewind tape | retour au début de la bande |
 | Disk | image `.LDF` (Lynx 96K : `XROM` puis `EXT DIR`, `EXT LOAD "NOM"`) |
 | Machine › ROM | jeu de ROM (`lynx_boot.rom`) |
-| Machine › Model | Lynx 48K, Lynx 96K, 96K Scorpion (appliqué avec une réinitialisation) |
+| Machine › Model | Lynx 48K, Lynx 96K, 96K Scorpion, Lynx 128K (appliqué avec une réinitialisation) |
 | Machine › CAS blanking | Off (défaut) / On (nécessaire aux aventures Level 9 ; le texte blanc montre alors des franges colorées pendant que la ROM écrit à l'écran) |
 | Machine › Tape speed | 4x (défaut : CPU et bande 4 fois plus vite tant que le moteur tourne) / Normal |
 | Machine › Reset Lynx | |
@@ -146,7 +151,7 @@ tel qu'enregistré : tapez le `TAPE n` utilisé à l'enregistrement. Pour le tur
 
 ### Disquettes
 
-Il faut un **Lynx 96K** (Machine › Model) : le 48K n'a pas d'interface disque. Choisissez l'image avec
+Il faut un **Lynx 96K ou 128K** (Machine › Model) : le 48K n'a pas d'interface disque. Choisissez l'image avec
 *Disk* dans le menu, puis tapez `XROM` (LynxDOS 1.0 se charge) et utilisez les commandes `EXT` :
 
     EXT DIR                 contenu de la disquette
@@ -237,28 +242,36 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
            │ SPI : système (menu XML, réglages), HID, OSD, SD    │
            └──────┬──────────────────────────────────────────────┘
                   │ secteurs 512 o (slot 0 ROM, 1 cassette, 2 disque)
-   lynx_sd_arbiter ├─ lynx_rom_loader ─→ SDRAM (ROM 64 Kio + RAM 64 Kio)
+   lynx_sd_arbiter ├─ lynx_rom_loader ─→ SDRAM (ROM 96 Kio + RAM 2 x 64 Kio)
                    ├─ lynx_tape_sd ────→ lynx_tap / lynx_wav ─→ entrée cassette
                    └─ pont WD1793
                                           lynx_sdram (WAIT_n)
                                                  │
-   lynx_machine : Z80 (t80sv) + 6845 + VRAM BSRAM 2x16 Kio + WD1793 + E/S du Lynx
+   lynx_machine : Z80 (t80sv) + 6845 + WD1793 partagés, lynx_48k / lynx_128k (E/S, décodage),
+                  VRAM BSRAM 16 + 16 + 32 Kio
                   │ état du 6845 ; port de lecture de la VRAM à 74,25 MHz
    lynx_video_hdmi : chaque ligne HDMI lue dans la VRAM → 720p mis à l'échelle, verrouillé sur le Lynx
                   │
    OSD companion → lynx_hdmi (TMDS + audio 48 kHz)
 ```
 
-- **Mémoire** : la ROM (8 pages de 8 Kio, disposition `boot.rom` de Lynx48_MiSTer) et la RAM utilisateur
-  sont en SDRAM. Une lecture du Z80 démarre quand MREQ et RD passent à 0 ; la SDRAM (cycle de
-  9 horloges à 48 MHz) répond avant que WAIT_n ne soit échantillonné en T2. Le rafraîchissement est
-  placé juste après une lecture servie : à 4 MHz, aucun cycle n'est jamais allongé. En turbo, les états
+- **Modèles** : un seul Z80 et un seul 6845 servent les deux machines de Kyp. `lynx_48k` et
+  `lynx_128k` ne font que décoder le bus ; celle qui n'est pas choisie reste en réinitialisation. Le Z80
+  avance à 4 MHz (48K, 96K) ou 6 MHz (128K), le 6845 à 0,75 ou 1,5 MHz. La mémoire vidéo est faite de
+  trois BSRAM : deux de 16 Kio (bancs 2 et 3 du 48K, plans rouge et bleu du 128K) et une de 32 Kio
+  (plans vert et vert alternatif du 128K).
+- **Mémoire** : la ROM (`lynx_boot.rom` : 8 pages de 8 Kio pour le 48K / 96K, puis 4 pour le 128K) et
+  la RAM utilisateur (banc 1, et banc 4 du 128K) sont en SDRAM. Une lecture du Z80 démarre dès que MREQ
+  et RD passent à 0, et l'octet est pris dès que la SDRAM le rend : WAIT_n remonte 7 horloges après
+  MREQ, avant que le Z80 ne l'échantillonne en T2 (8 horloges à 6 MHz, 12 à 4 MHz). Le 128K peut écrire
+  le même octet dans les bancs 1 et 4 à la fois : les deux écritures sont faites l'une après l'autre.
+  Le rafraîchissement est placé juste après une lecture servie : aucun cycle n'est allongé. En turbo, les états
   d'attente sont réels et la base de temps de la bande ne compte que les T-states effectivement
   exécutés, pour que les boucles de la ROM mesurent toujours les bonnes durées.
 - **Vidéo** : comme NanoQL, qui lit chaque ligne du QL en mémoire, NanoLynx n'a plus de tampon
   d'image. Pendant le retour de ligne, le côté HDMI lit dans la mémoire vidéo du Lynx (port de lecture
-  des BSRAM, à 74,25 MHz) la ligne suivante, soit 32 octets de chaque couleur, dans un tampon de deux
-  lignes, puis l'agrandit. Les adresses sont celles du 6845 : au début de chaque image du Lynx, le
+  des BSRAM, à 74,25 MHz) la ligne suivante, soit 32 octets de chaque couleur (64 sur le 128K), dans
+  un tampon de deux lignes, puis l'agrandit. Les adresses sont celles du 6845 : au début de chaque image du Lynx, le
   côté Lynx relève l'adresse de départ que le 6845 vient de prendre dans R12/R13, ainsi que R1, R6 et
   R9 ; l'image HDMI parcourt ensuite les rangées de R9+1 lignes à partir de là.
 - **Fréquence** : NanoQL a corrigé les saccades en 50 Hz en rapprochant sa sortie (50,076 Hz) de la
@@ -280,9 +293,9 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
 
   | Ressource | Utilisation |
   |---|---:|
-  | Logique | 14 694 / 20 736 (71 %) |
-  | Registres | 6 077 / 15 915 (39 %) |
-  | BSRAM | 25 / 46 (55 %) |
+  | Logique | 15 097 / 20 736 (73 %) |
+  | Registres | 6 149 / 15 915 (39 %) |
+  | BSRAM | 41 / 46 (90 %) |
   | rPLL | 2 / 2 |
 
   Compilation du 5 décembre 2026, avec la vidéo ligne par ligne. Le rendu HDMI n'utilise que 342 LUT,
@@ -305,12 +318,16 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
   encore 1,36 ns à 74,25 MHz : elle prend maintenant sa colonne deux pixels à l'avance et en registre
   avant de chercher le caractère (image identique en simulation). Compilation du 5 décembre, 17 h 21 :
   aucun chemin en échec ; 49,83 MHz pour le domaine à 48 MHz (19 niveaux de logique), 77,0 MHz pour
-  le domaine HDMI à 74,25 MHz, pire marge +0,49 ns.
+  le domaine HDMI à 74,25 MHz, pire marge +0,49 ns. Avec le Lynx 128K (compilation du 5 décembre,
+  18 h 53 ; chiffres du tableau) : aucun chemin en échec ; 51,13 MHz pour le domaine à 48 MHz,
+  74,71 MHz pour le domaine HDMI (pire marge +0,08 ns, de la longueur de ligne variable vers les
+  paquets audio de `hdmi.sv`). Sa mémoire vidéo ajoute 16 blocs BSRAM.
 
 | Fichier | Origine |
 |---|---|
 | `src/lynx/lynx_48k.v`, `cpu.v`, `vram.v`, `UM6845R.v`, `wd1793.sv`, `lynx_tap.sv`, `lynx_wav.sv`, `t80sv/` | Lynx48_MiSTer (`cpu.v` et `lynx_48k.v` : entrée WAIT_n ajoutée ; `lynx_48k.v`, `vram.v`, `UM6845R.v` : `video_48k` remplacé par le rendu HDMI, qui a sa propre horloge de lecture et reçoit l'état du 6845) |
-| `src/lynx/lynx_machine.sv` | dérivé de `lynx_core.sv` de Lynx48_MiSTer (48K/96K, mémoire externe, pause) |
+| `src/lynx/lynx_128k.v` | `lynx_128k.v` de Lynx48_MiSTer (lynx128 de Kyp) : Z80 et 6845 sortis, interruption du curseur synchrone |
+| `src/lynx/lynx_machine.sv` | dérivé de `lynx_core.sv` de Lynx48_MiSTer (Z80 et 6845 partagés, mémoire externe, pause) |
 | `src/hdmi/`, `src/sdram/sdram.v`, `src/gowin_*`, `src/companion/vendor/`, `src/ws2812_status.sv`, `src/NanoLynx.cst` | NanoQL (MiSTeryNano, hdl-util/hdmi ; `hdmi.sv` : longueur de ligne variable, `tmds_channel.sv` : deux étages) |
 | `src/companion/lynx_companion_sysctrl.sv`, `lynx_companion_osd.sv`, `src/lynx_boot_status.sv`, `src/lynx_rom_loader.sv`, `src/lynx_sd_arbiter.sv`, `src/lynx_hdmi.sv` | adaptés de NanoQL |
 | `src/lynx_sdram.sv`, `src/lynx_tape_sd.sv`, `src/lynx_video_hdmi.sv`, `src/companion/lynx_companion_hid.sv`, `src/nanolynx_top.sv` | nouveaux |
@@ -381,7 +398,7 @@ python3 tools/build_companion_config.py
 
 - essai sur carte des cassettes `.WAV` ;
 - images `.TZX` (tzxplayer) ;
-- Lynx 128K : mémoire vidéo de 64 Kio en BSRAM (la place laissée par l'ancien tampon d'image), partagée entre les modèles et lue ligne par ligne par le rendu HDMI, RAM en SDRAM, `boot1.rom` ;
+- essai sur carte des cassettes et disquettes du Lynx 128K ;
 - entrée cassette réelle sur une broche de la carte.
 
 ### Crédits
@@ -423,19 +440,21 @@ maintained by alanswx).
 
 | | |
 |---|---|
-| Lynx 48K, 96K, 96K Scorpion | boot to the BASIC prompt in simulation, `PRINT 7-2` answers `5` |
-| CPU timing | 4 MHz without any wait state (verified in simulation) despite ROM and RAM in SDRAM |
-| Video | up to 256 x 256 (252 lines for the ROM, 256 for some games) → HDMI 1280 x 720 at 50 or 60 Hz, drawn line by line from the video memory; at 50 Hz, the HDMI picture follows the Lynx's exactly (49.76 Hz) |
+| Lynx 48K, 96K, 96K Scorpion, 128K | boot to the BASIC prompt in simulation, `PRINT 7-2` answers `5` |
+| CPU timing | Z80 at 4 MHz (48K, 96K) or 6 MHz (128K) without wait states (verified in simulation) despite ROM and RAM in SDRAM |
+| Video | up to 256 x 256 (128K: 512 x 256; 252 lines for the ROM, 256 for some games) → HDMI 1280 x 720 at 50 or 60 Hz, drawn line by line from the video memory; at 50 Hz, the HDMI picture follows the Lynx's exactly (49.76 Hz, 128K: 50.08 Hz) |
 | Sound | the Lynx's 6-bit DAC (+ tape signal as an option) on HDMI audio |
 | Tape | `.TAP` and `.WAV` read straight from the microSD, motor driven by the Lynx, 4x turbo |
-| Disk | `.LDF` (WD1793, 96K) |
+| Disk | `.LDF` (WD1793, 96K and 128K) |
 | Keyboard / joysticks | USB through the BL616, QWERTY or AZERTY; the computer's keyboard through NanoLynx Assistant; two USB joysticks |
 | Build | Gowin EDA 1.9.12.04: bitstream generated, timing met in every domain (see below) |
-| Hardware | runs on the board since 4 December 2026: Lynx 48K, 96K and 96K Scorpion, F12 menu, USB keyboard, USB joystick on the hub (Pengo), `.TAP` games, disks, line-by-line video (5 December); `.WAV` not yet tried on the board |
+| Hardware | runs on the board since 4 December 2026: Lynx 48K, 96K and 96K Scorpion, F12 menu, USB keyboard, USB joystick on the hub (Pengo), `.TAP` games, disks, line-by-line video and Lynx 128K (5 December); `.WAV` and 128K tapes / disks not yet tried on the board |
 
-The Lynx 128K is not included yet. Its 64 KiB of video memory need 32 BSRAM blocks; since the HDMI
-picture is drawn line by line, the frame buffer (12 blocks) is gone and that room exists (see the
-roadmap).
+The Lynx 128K (added on 5 December 2026) comes from Kyp's `lynx128`, as in Lynx48_MiSTer: Z80 at
+6 MHz, 6845 at 1.5 MHz, 512 pixels per line, 64 KiB of video memory (red, blue, green and alt green
+planes), 64 KiB of RAM in bank 1 and 64 KiB in bank 4. It shares the same Z80, 6845 and disk
+controller with the 48K / 96K, which makes it fit on the board: its video memory takes the room the
+line-by-line renderer freed.
 
 ### Hardware
 
@@ -475,8 +494,9 @@ roadmap).
    With the BL616's original Sipeed firmware, `openFPGALoader -b tangnano20k -f NanoLynx.fs`
    also writes the Flash.
 
-4. **Add the Lynx to NanoQL's microSD**, with the Lynx ROM set (Lynx48_MiSTer's 64 KiB `boot.rom`,
-   copied as `lynx_boot.rom`):
+4. **Add the Lynx to NanoQL's microSD**, with the Lynx ROM set: `lynx_boot.rom` (96 KiB) joins
+   Lynx48_MiSTer's `boot.rom` (64 KiB: 48K, 96K, Scorpion, LynxDOS) and its `boot1.rom` (32 KiB:
+   128K):
 
    ```bash
    python3 tools/prepare_sd_card.py /Volumes/CARD_NAME
@@ -485,7 +505,8 @@ roadmap).
    On the first start, the screen shows `SELECT THE LYNX ROM`: `F12` → *Machine* → *ROM* →
    `lynx_boot.rom`. The choice is saved in `nanolynx.ini` and loaded again automatically afterwards.
    A card prepared by an earlier version still has `boot.rom`: choose `lynx_boot.rom`, then
-   `boot.rom` can be deleted.
+   `boot.rom` can be deleted. A 64 KiB `lynx_boot.rom` runs every model but the 128K (the screen then
+   shows `THIS ROM HAS NO LYNX 128K`): run `prepare_sd_card.py` again, which completes it.
 
 #### One microSD for NanoQL and NanoLynx
 
@@ -508,7 +529,7 @@ firmware: only the FPGA bitstream changes from one machine to the other.
 | Rewind tape | back to the start of the tape |
 | Disk | `.LDF` image (Lynx 96K: `XROM` then `EXT DIR`, `EXT LOAD "NAME"`) |
 | Machine › ROM | ROM set (`lynx_boot.rom`) |
-| Machine › Model | Lynx 48K, Lynx 96K, 96K Scorpion (applied with a reset) |
+| Machine › Model | Lynx 48K, Lynx 96K, 96K Scorpion, Lynx 128K (applied with a reset) |
 | Machine › CAS blanking | Off (default) / On (needed by the Level 9 adventures; white text then shows coloured fringes while the ROM writes to the screen) |
 | Machine › Tape speed | 4x (default: CPU and tape 4 times faster while the motor runs) / Normal |
 | Machine › Reset Lynx | |
@@ -544,7 +565,7 @@ BL616 must deliver the sectors at the pace of the signal.
 
 ### Disks
 
-A **Lynx 96K** is needed (Machine › Model): the 48K has no disk interface. Choose the image with *Disk*
+A **Lynx 96K or 128K** is needed (Machine › Model): the 48K has no disk interface. Choose the image with *Disk*
 in the menu, then type `XROM` (LynxDOS 1.0 loads) and use the `EXT` commands:
 
     EXT DIR                 contents of the disk
@@ -632,26 +653,35 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
            │ SPI: system (XML menu, settings), HID, OSD, SD      │
            └──────┬──────────────────────────────────────────────┘
                   │ 512-byte sectors (slot 0 ROM, 1 tape, 2 disk)
-   lynx_sd_arbiter ├─ lynx_rom_loader ─→ SDRAM (64 KiB ROM + 64 KiB RAM)
+   lynx_sd_arbiter ├─ lynx_rom_loader ─→ SDRAM (96 KiB ROM + 2 x 64 KiB RAM)
                    ├─ lynx_tape_sd ────→ lynx_tap / lynx_wav ─→ tape input
                    └─ WD1793 bridge
                                           lynx_sdram (WAIT_n)
                                                  │
-   lynx_machine: Z80 (t80sv) + 6845 + BSRAM VRAM 2x16 KiB + WD1793 + Lynx I/O
+   lynx_machine: shared Z80 (t80sv) + 6845 + WD1793, lynx_48k / lynx_128k (I/O, decoding),
+                 BSRAM VRAM 16 + 16 + 32 KiB
                   │ 6845 state; VRAM read port at 74.25 MHz
    lynx_video_hdmi: each HDMI line read from the VRAM → scaled 720p, locked to the Lynx
                   │
    companion OSD → lynx_hdmi (TMDS + 48 kHz audio)
 ```
 
-- **Memory**: the ROM (8 pages of 8 KiB, Lynx48_MiSTer's `boot.rom` layout) and the user RAM are in
-  SDRAM. A Z80 read starts when MREQ and RD go low; the SDRAM (9-clock cycle at 48 MHz) answers before
-  WAIT_n is sampled in T2. The refresh is placed just after an answered read: at 4 MHz, no cycle is
-  ever stretched. In turbo, the wait states are real and the tape's time base only counts the T-states
+- **Models**: one Z80 and one 6845 serve both of Kyp's machines. `lynx_48k` and `lynx_128k` only
+  decode the bus; the one not selected stays in reset. The Z80 runs at 4 MHz (48K, 96K) or 6 MHz
+  (128K), the 6845 at 0.75 or 1.5 MHz. The video memory is three BSRAMs: two of 16 KiB (the 48K's
+  banks 2 and 3, the 128K's red and blue planes) and one of 32 KiB (the 128K's green and alt green
+  planes).
+- **Memory**: the ROM (`lynx_boot.rom`: 8 pages of 8 KiB for the 48K / 96K, then 4 for the 128K) and
+  the user RAM (bank 1, and the 128K's bank 4) are in SDRAM. A Z80 read starts as soon as MREQ and RD
+  go low, and the byte is taken as soon as the SDRAM gives it: WAIT_n is high again 7 clocks after
+  MREQ, before the Z80 samples it in T2 (8 clocks at 6 MHz, 12 at 4 MHz). The 128K can write one byte
+  to banks 1 and 4 at once: the two writes are done one after the other. The refresh is placed just
+  after an answered read: no cycle is stretched. In turbo, the wait states are real and the tape's time base only counts the T-states
   actually executed, so that the ROM's loops always measure the right durations.
 - **Video**: like NanoQL, which reads each QL line from memory, NanoLynx no longer has a frame buffer.
   During the line retrace, the HDMI side reads the next line from the Lynx's video memory (the BSRAM
-  read port, at 74.25 MHz), 32 bytes of each colour, into a two-line buffer, then scales it up. The
+  read port, at 74.25 MHz), 32 bytes of each colour (64 on the 128K), into a two-line buffer, then
+  scales it up. The
   addresses are the 6845's: at the start of each Lynx frame, the Lynx side records the start address
   the 6845 has just taken from R12/R13, and R1, R6 and R9; the HDMI frame then walks rows of R9+1
   lines from there.
@@ -673,9 +703,9 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
 
   | Resource | Use |
   |---|---:|
-  | Logic | 14,694 / 20,736 (71 %) |
-  | Registers | 6,077 / 15,915 (39 %) |
-  | BSRAM | 25 / 46 (55 %) |
+  | Logic | 15,097 / 20,736 (73 %) |
+  | Registers | 6,149 / 15,915 (39 %) |
+  | BSRAM | 41 / 46 (90 %) |
   | rPLL | 2 / 2 |
 
   Build of 5 December 2026, with the line-by-line video. The HDMI renderer uses only 342 LUTs,
@@ -696,12 +726,16 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
   stays at 71 % and BSRAM at 25 / 46. Only the debug line still missed by 1.36 ns at 74.25 MHz: it
   now takes its column two pixels ahead and registers it before looking up the character (same
   picture in simulation). Build of 5 December, 17:21: no failing path; 49.83 MHz for the 48 MHz
-  domain (19 logic levels), 77.0 MHz for the 74.25 MHz HDMI domain, worst slack +0.49 ns.
+  domain (19 logic levels), 77.0 MHz for the 74.25 MHz HDMI domain, worst slack +0.49 ns. With the
+  Lynx 128K (build of 5 December, 18:53; figures in the table): no failing path; 51.13 MHz for the
+  48 MHz domain, 74.71 MHz for the HDMI domain (worst slack +0.08 ns, from the variable line length to
+  `hdmi.sv`'s audio packets). Its video memory adds 16 BSRAM blocks.
 
 | File | Origin |
 |---|---|
 | `src/lynx/lynx_48k.v`, `cpu.v`, `vram.v`, `UM6845R.v`, `wd1793.sv`, `lynx_tap.sv`, `lynx_wav.sv`, `t80sv/` | Lynx48_MiSTer (`cpu.v` and `lynx_48k.v`: WAIT_n input added; `lynx_48k.v`, `vram.v`, `UM6845R.v`: `video_48k` replaced by the HDMI renderer, which has its own read clock and gets the 6845 state) |
-| `src/lynx/lynx_machine.sv` | derived from Lynx48_MiSTer's `lynx_core.sv` (48K/96K, external memory, pause) |
+| `src/lynx/lynx_128k.v` | Lynx48_MiSTer's `lynx_128k.v` (Kyp's lynx128): Z80 and 6845 taken out, synchronous cursor interrupt |
+| `src/lynx/lynx_machine.sv` | derived from Lynx48_MiSTer's `lynx_core.sv` (shared Z80 and 6845, external memory, pause) |
 | `src/hdmi/`, `src/sdram/sdram.v`, `src/gowin_*`, `src/companion/vendor/`, `src/ws2812_status.sv`, `src/NanoLynx.cst` | NanoQL (MiSTeryNano, hdl-util/hdmi; `hdmi.sv`: variable line length, `tmds_channel.sv`: two stages) |
 | `src/companion/lynx_companion_sysctrl.sv`, `lynx_companion_osd.sv`, `src/lynx_boot_status.sv`, `src/lynx_rom_loader.sv`, `src/lynx_sd_arbiter.sv`, `src/lynx_hdmi.sv` | adapted from NanoQL |
 | `src/lynx_sdram.sv`, `src/lynx_tape_sd.sv`, `src/lynx_video_hdmi.sv`, `src/companion/lynx_companion_hid.sv`, `src/nanolynx_top.sv` | new |
@@ -772,8 +806,7 @@ python3 tools/build_companion_config.py
 
 - test `.WAV` tapes on the board;
 - `.TZX` images (tzxplayer);
-- Lynx 128K: 64 KiB video memory in BSRAM (the room the former frame buffer left), shared between the
-  models and read line by line by the HDMI renderer, RAM in SDRAM, `boot1.rom`;
+- try the Lynx 128K's tapes and disks on the board;
 - real tape input on a pin of the board.
 
 ### Credits

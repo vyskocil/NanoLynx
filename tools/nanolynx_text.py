@@ -143,6 +143,10 @@ FR = {
         "ROM introuvable : {rom}\nIndiquez avec --rom le boot.rom de 64 Kio de Lynx48_MiSTer "
         "(dans Lynx48_MiSTer, python3 tools/make_roms.py le construit à partir des ROM de MAME).",
     "{rom}: {size} bytes, NanoLynx accepts 1 to 65536": "{rom} : {size} octets, NanoLynx accepte 1 à 65536",
+    "{rom}: {size} bytes, NanoLynx accepts 1 to 32768": "{rom} : {size} octets, NanoLynx accepte 1 à 32768",
+    "ROM not found: {rom}": "ROM introuvable : {rom}",
+    "No boot1.rom next to {rom}: the Lynx 128K will not start.":
+        "Pas de boot1.rom à côté de {rom} : le Lynx 128K ne démarrera pas.",
     "{target} already exists and differs from {rom}; nothing written (use --force to replace it)":
         "{target} existe déjà et diffère de {rom} ; rien n'est écrit (--force pour le remplacer)",
     "lynx_boot.rom ({size} bytes) copied to {card}": "lynx_boot.rom ({size} octets) copié sur {card}",

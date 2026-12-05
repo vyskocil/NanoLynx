@@ -45,6 +45,7 @@
         <listentry label="Lynx 48K" value="0"/>
         <listentry label="Lynx 96K" value="1"/>
         <listentry label="96K Scorpion" value="2"/>
+        <listentry label="Lynx 128K" value="3"/>
       </list>
       <list label="CAS blanking:" id="B" default="1" action="save_reset">
         <listentry label="On" value="0"/>

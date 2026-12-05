@@ -194,6 +194,7 @@ module tb_companion;
         send(0, 8'd3, 8'd1, 8'h18, 2);         if (joy1 !== 8'h18) begin errors = errors + 1; $display("FAIL joy1 %h", joy1); end
 
         send(1, 8'd4, "M", 8'd1, 2);           if (model !== 2'd1) begin errors = errors + 1; $display("FAIL model"); end
+        send(1, 8'd4, "M", 8'd3, 2);           if (model !== 2'd3) begin errors = errors + 1; $display("FAIL model 128K"); end
         send(1, 8'd4, "V", 8'd1, 2);           if (v60 != 2'd1) begin errors = errors + 1; $display("FAIL 60 Hz"); end
         send(1, 8'd4, "V", 8'd2, 2);           if (v60 != 2'd2) begin errors = errors + 1; $display("FAIL 50 Hz std"); end
         send(1, 8'd4, "R", 8'd0, 2);           if (sys_reset !== 0) begin errors = errors + 1; $display("FAIL reset"); end

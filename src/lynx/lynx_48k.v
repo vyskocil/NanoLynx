@@ -8,8 +8,9 @@
 // the tape replaces keyboard d0 of port 80h while the 6845's MA13 is high (Jynx; the 48K schematic
 // gates CASS_SER_IN with MA13), not while the motor bit is set: Level 9 leaves the motor bit on
 // and its keyboard then read the tape level as keys.
-// NanoLynx: wait_n input (SDRAM wait states on bank 0 / bank 1 reads). No video_48k: the HDMI side
-// (lynx_video_hdmi) reads the video RAM itself, from the 6845 state given on the vid* outputs.
+// NanoLynx: the Z80 and the 6845 are outside (lynx_machine shares them with the Lynx 128K): this
+// module takes the Z80 bus and the 6845 outputs and gives the data bus, /INT and the 6845 chip
+// select. No video_48k: the HDMI side (lynx_video_hdmi) reads the video RAM itself.
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
 module lynx_48k
@@ -21,23 +22,27 @@ module lynx_48k
 	input  wire       brk,   // ESC held: /INT (MAME brk_key)
 
 	input  wire       clock, // 48 MHz
-	input  wire       pe06M,
-	input  wire       peM75,
-	input  wire       pe04M,
-	input  wire       ne04M,
+	input  wire       pe04M, // CPU clock enable (the port registers move with it)
+	input  wire       reset, // active low
 
-	input  wire       reset,
-	input  wire       wait_n,
-	output wire       rfsh,
-	output wire       de,
+	// Z80 bus (the Z80 is in lynx_machine)
+	input  wire[15:0] a,
+	input  wire[ 7:0] q,
+	input  wire       mreq,
+	input  wire       iorq,
+	input  wire       m1,
+	input  wire       rd,
+	input  wire       wr,
+	output wire[ 7:0] d,
+	output wire       irq,   // /INT, active low
+
+	// 6845 (in lynx_machine)
+	output wire       crtcCs, // /CS, active low
+	input  wire[ 7:0] crtcQ,
+	input  wire       cursor,
+	input  wire[13:0] crtcMa,
+
 	output wire       motor,
-	output wire       dbg_m1,   // NanoLynx: opcode fetch (M1 and RD low), for the debug line
-	output wire       dbg_irq,  // NanoLynx: /INT asserted (6845 cursor or BREAK)
-
-	output wire       hSync,
-	output wire       vSync,
-	output wire[13:0] vidMa,    // NanoLynx: 6845 MA, its R9/R6/R1, port 80h video bits
-	output wire[19:0] vidRegs,
 	output wire       vidAltg,  // show alt green instead of green
 	output wire[ 1:0] vidOff,   // bank 3 / bank 2 dark while the CPU has /CASEN (Kyp's casM)
 
@@ -78,75 +83,10 @@ module lynx_48k
 	output wire       fdcSel,
 	output wire       fdcSide
 );
-//--- cpu -----------------------------------------------------------------------------------------
+//--- cpu / crtc ----------------------------------------------------------------------------------
 
-	wire mreq;
-	wire iorq;
-	wire irq = ~(cursor | brk);
-	wire m1;
-	wire rd;
-	wire wr;
-
-	wire[15:0] a;
-	wire[ 7:0] d;
-	wire[ 7:0] q;
-
-	assign dbg_m1  = !m1 && !rd;
-	assign dbg_irq = !irq;
-
-	cpu cpu
-	(
-		.clock  (clock  ),
-		.reset  (reset  ),
-		.ne     (ne04M  ),
-		.pe     (pe04M  ),
-		.wait_n (wait_n ),
-		.rfsh   (rfsh   ),
-		.iorq   (iorq   ),
-		.mreq   (mreq   ),
-		.irq    (irq    ),
-		.m1     (m1     ),
-		.rd     (rd     ),
-		.wr     (wr     ),
-		.a      (a      ),
-		.d      (d      ),
-		.q      (q      )
-	);
-
-//--- crtc ----------------------------------------------------------------------------------------
-
-	wire crtcCs = !(!iorq && (!wr || !rd) && a[7] && !a[6] && a[2] && a[1]);   // reads too (MAME: 86h status, 87h register)
-	wire[ 7:0] crtcQ;
-	wire crtcRs = a[0];
-	wire crtcRw = wr;
-	wire crtcDe;
-	assign de = crtcDe;
-	wire cursor;
-
-	wire[13:0] crtcMa;
-	wire[ 4:0] crtcRa;
-
-	UM6845R crtc
-	(
-		.TYPE   (1'b0   ),
-		.CLOCK  (clock  ),
-		.CLKEN  (peM75  ),
-		.nRESET (reset  ),
-		.ENABLE (1'b1   ),
-		.nCS    (crtcCs ),
-		.R_nW   (crtcRw ),
-		.RS     (crtcRs ),
-		.DI     (q      ),
-		.DO     (crtcQ  ),
-		.HSYNC  (hSync  ),
-		.VSYNC  (vSync  ),
-		.DE     (crtcDe ),
-		.FIELD  (       ),
-		.CURSOR (cursor ),
-		.MA     (crtcMa ),
-		.RA     (crtcRa ),
-		.VREGS  (vidRegs)
-	);
+	assign irq = ~(cursor | brk);
+	assign crtcCs = !(!iorq && (!wr || !rd) && a[7] && !a[6] && a[2] && a[1]);   // reads too (MAME: 86h status, 87h register)
 
 //--- io ------------------------------------------------------------------------------------------
 
@@ -174,7 +114,6 @@ module lynx_48k
 // { !altg, crtcA } in bank 3, a bank reading 00 while casM and its /CASEN bit are set; lynx_video_hdmi
 // does the same through port 1 of the two video RAMs.
 
-	assign vidMa   = crtcMa;
 	assign vidAltg = reg80[4];
 	assign vidOff  = { casM && reg80[3], casM && reg80[2] };
 

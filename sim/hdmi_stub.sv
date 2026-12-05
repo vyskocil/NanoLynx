@@ -13,7 +13,7 @@ module hdmi #(
     parameter bit [7:0] SOURCE_DEVICE_INFORMATION = 8'h00
 ) (
     input  logic clk_pixel_x5, input logic clk_pixel, input logic clk_audio, input logic reset,
-    input  logic [1:0] stmode, input logic rate_60, input logic rate_lynx,
+    input  logic [1:0] stmode, input logic rate_60, input logic rate_lynx, input logic rate_lynx128,
     input  logic [10:0] frame_width_override, input logic [1:0] screen,
     input  logic [10:0] screen_width_override, input logic [23:0] rgb,
     input  logic [AUDIO_BIT_WIDTH-1:0] audio_sample_word [1:0],

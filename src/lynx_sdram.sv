@@ -4,13 +4,17 @@
 // RAM next to the video RAM and the HDMI frame buffer, so both live in the
 // on-package SDRAM (Till Harbaum's sdram.v, as used by MiSTeryNano / NanoQL).
 //
-// Z80 port: byte addresses. A read starts when cpu_rd rises (MREQ and RD low
-// on a ROM or bank 1 read) and the Z80 is held in T2 with WAIT_n until the
-// byte is back. At 4 MHz the 9-clock SDRAM cycle fits before WAIT_n is
-// sampled, so the original timing is kept; only a collision with a refresh,
-// or the 4x tape turbo, inserts wait states. A write is latched when cpu_wr
+// Z80 port: byte addresses. A read starts on the clock cpu_rd rises (MREQ and
+// RD low on a ROM or RAM read) and the Z80 is held in T2 with WAIT_n until the
+// byte is back. The byte is taken the clock sdram.v has it (five clocks after
+// the command starts), so WAIT_n is high again seven clocks after MREQ: before
+// the Z80 samples it in T2 at 4 MHz (12 clocks) and at the 128K's 6 MHz
+// (8 clocks), and the original timing is kept; only a collision with a
+// refresh or a write, or the tape turbo, inserts wait states. A write is latched when cpu_wr
 // rises and posted; it is served before any later read, so a read never sees
-// stale data.
+// stale data. The Lynx 128K can write one byte to bank 1 and bank 4 at once:
+// cpu_wr then has both lanes set, served one after the other, the second at
+// cpu_wr_addr + 64 KiB.
 //
 // System port: 16-bit words with NanoQL's request / ready handshake, used by
 // the ROM loader. ds is the active-low byte enable of sdram.v (ds[1] masks
@@ -23,7 +27,7 @@ module lynx_sdram (
 
     input  wire        cpu_rd,
     input  wire [22:0] cpu_rd_addr,
-    input  wire        cpu_wr,
+    input  wire [1:0]  cpu_wr,         // lane 0: cpu_wr_addr, lane 1: cpu_wr_addr + 64 KiB
     input  wire [22:0] cpu_wr_addr,
     input  wire [7:0]  cpu_wdata,
     output reg  [7:0]  cpu_q,
@@ -108,7 +112,9 @@ module lynx_sdram (
     reg        cpu_wr_d;
     reg        rd_pending;
     reg        rd_valid;
-    reg        wr_pending;
+    reg [1:0]  wr_pending;
+    wire       wr_any = |wr_pending;
+    wire       wr_lane = !wr_pending[0];      // lane 0 first
     reg [22:0] wr_addr;
     reg [7:0]  wr_data;
 
@@ -128,10 +134,10 @@ module lynx_sdram (
     wire idle      = ram_ready && !busy;
     wire rd_start  = cpu_rd && !cpu_rd_d;
     wire grant_ref = idle && refresh_pending && !rd_start && (refresh_urgent ||
-                     ((answer_window != 4'd0) && !wr_pending && !rd_pending));
-    wire grant_wr  = idle && !grant_ref && wr_pending;
-    wire grant_rd  = idle && !grant_ref && !wr_pending && rd_pending;
-    wire grant_sys = idle && !refresh_pending && !wr_pending &&
+                     ((answer_window != 4'd0) && !wr_any && !rd_pending));
+    wire grant_wr  = idle && !grant_ref && wr_any;
+    wire grant_rd  = idle && !grant_ref && !wr_any && (rd_pending || rd_start);
+    wire grant_sys = idle && !refresh_pending && !wr_any &&
                      !rd_pending && sys_req;
     assign sys_ready = grant_sys;
 
@@ -145,7 +151,7 @@ module lynx_sdram (
             cpu_wr_d <= 1'b0;
             rd_pending <= 1'b0;
             rd_valid <= 1'b0;
-            wr_pending <= 1'b0;
+            wr_pending <= 2'b00;
             wr_addr <= 23'd0;
             wr_data <= 8'd0;
             cpu_q <= 8'hff;
@@ -167,13 +173,13 @@ module lynx_sdram (
             sys_write_done <= 1'b0;
 
             cpu_rd_d <= cpu_rd;
-            cpu_wr_d <= cpu_wr;
+            cpu_wr_d <= |cpu_wr;
             if (!cpu_rd)
                 rd_valid <= 1'b0;
             if (rd_start)
                 rd_pending <= 1'b1;
-            if (cpu_wr && !cpu_wr_d) begin
-                wr_pending <= 1'b1;
+            if ((|cpu_wr) && !cpu_wr_d) begin
+                wr_pending <= cpu_wr;
                 wr_addr <= cpu_wr_addr;
                 wr_data <= cpu_wdata;
             end
@@ -194,18 +200,18 @@ module lynx_sdram (
                 answer_window <= answer_window - 4'd1;
 
             if (busy) begin
+                // sdram.v's dout holds the word from the fifth clock: answer the Z80 then
+                if ((kind == K_READ) && (wait_count == TRANSACTION_WAIT - 4'd1)) begin
+                    cpu_q <= read_lane ? ram_dout[15:8] : ram_dout[7:0];
+                    if (cpu_rd)
+                        rd_valid <= 1'b1;
+                end
                 if (wait_count == TRANSACTION_WAIT) begin
                     ram_cs <= 1'b0;
                     ram_refresh <= 1'b0;
                     busy <= 1'b0;
                     case (kind)
-                        K_READ: begin
-                            cpu_q <= read_lane ? ram_dout[15:8] :
-                                                 ram_dout[7:0];
-                            if (cpu_rd)
-                                rd_valid <= 1'b1;
-                            answer_window <= 4'd8;
-                        end
+                        K_READ: answer_window <= 4'd8;
                         K_SYSTEM: begin
                             if (ram_we)
                                 sys_write_done <= 1'b1;
@@ -228,13 +234,13 @@ module lynx_sdram (
                 busy <= 1'b1;
                 wait_count <= 4'd0;
             end else if (grant_wr) begin
-                ram_addr <= wr_addr[22:1];
+                ram_addr <= {wr_addr[22:17], wr_addr[16] | wr_lane, wr_addr[15:1]};
                 ram_din <= {wr_data, wr_data};
                 ram_ds <= wr_addr[0] ? 2'b01 : 2'b10;
                 ram_we <= 1'b1;
                 ram_refresh <= 1'b0;
                 ram_cs <= 1'b1;
-                wr_pending <= 1'b0;
+                wr_pending[wr_lane] <= 1'b0;
                 kind <= K_WRITE;
                 busy <= 1'b1;
                 wait_count <= 4'd0;

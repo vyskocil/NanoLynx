@@ -15,6 +15,7 @@ module lynx_hdmi #(
     input  wire        reset,
     input  wire        video_60hz,
     input  wire        video_lynx,     // 50 Hz locked to the Lynx (line_width from lynx_video_hdmi)
+    input  wire        video_lynx128,  // ... to the Lynx 128K (shorter lines)
     input  wire [10:0] line_width,
     input  wire [23:0] rgb,
     input  wire [5:0]  sound,          // clk_sys domain
@@ -80,6 +81,7 @@ module lynx_hdmi #(
         .stmode(2'd3),
         .rate_60(video_60hz),
         .rate_lynx(video_lynx),
+        .rate_lynx128(video_lynx128),
         .frame_width_override(line_width),
         .screen(2'd0),
         .screen_width_override(11'd1280),

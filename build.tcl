@@ -52,6 +52,7 @@ add_file src/companion/vendor/sector_dpram.v
 # Camputers Lynx (Lynx48_MiSTer)
 add_file src/lynx/lynx_machine.sv
 add_file src/lynx/lynx_48k.v
+add_file src/lynx/lynx_128k.v
 add_file src/lynx/vram.v
 add_file src/lynx/cpu.v
 add_file src/lynx/t80sv/t80sv_all.sv

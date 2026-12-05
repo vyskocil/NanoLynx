@@ -20,7 +20,7 @@ module lynx_companion_sysctrl (
 
     output reg  [1:0] system_reset,   // R
     output reg        paused,         // P  Execution: Running / Paused
-    output reg  [1:0] model,          // M  48K / 96K / 96K Scorpion
+    output reg  [1:0] model,          // M  48K / 96K / 96K Scorpion / 128K
     output reg        cas_off,        // B  CAS blanking On / Off (default Off)
     output reg        tape_normal,    // T  Tape speed 4x / Normal
     output reg        tape_audio,     // A  Tape audio Off / On
@@ -107,7 +107,7 @@ module lynx_companion_sysctrl (
                                 case (config_id)
                                     "R": system_reset <= data_in[1:0];
                                     "P": paused <= data_in[0];
-                                    "M": model <= (data_in[1:0] == 2'd3) ? 2'd0 : data_in[1:0];
+                                    "M": model <= data_in[1:0];
                                     "B": cas_off <= data_in[0];
                                     "T": tape_normal <= data_in[0];
                                     "A": tape_audio <= data_in[0];
