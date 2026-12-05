@@ -391,6 +391,8 @@ class Assistant(tk.Tk):
         return subprocess.Popen(command, cwd=REPOSITORY, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
                                 creationflags=CREATE_NO_WINDOW, env={**os.environ, "PYTHONUNBUFFERED": "1",
+                                     # The pipe is read as UTF-8: on Windows Python would write cp1252.
+                                     "PYTHONIOENCODING": "utf-8",
                                      "NANOLYNX_LANG": "fr" if self.language.get() == "Français" else "en"})
 
     def _read(self, process: subprocess.Popen, tag: str) -> None:
