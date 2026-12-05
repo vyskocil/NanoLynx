@@ -73,8 +73,15 @@ FR = {
         "Le firmware du BL616 a refusé la demande : {detail}.",
     "This BL616 firmware has no microSD file access.":
         "Ce firmware du BL616 ne donne pas accès aux fichiers de la microSD.",
-    "Sending {name} to NanoQL/Drive1/{path} ({size} bytes)...":
-        "Envoi de {name} vers NanoQL/Drive1/{path} ({size} octets)...",
+    "Sending {name} to {path} ({size} bytes)...":
+        "Envoi de {name} vers {path} ({size} octets)...",
+    "This BL616 firmware only writes inside NanoQL/Drive1: update it with "
+    "NanoQL Assistant (NanoQL v0.3.10 or later).":
+        "Ce firmware du BL616 n'écrit que dans NanoQL/Drive1 : mettez-le à jour avec "
+        "l'Assistant NanoQL (NanoQL v0.3.10 ou plus récent).",
+    "Files can be sent to /Lynx on the card.": "Les fichiers peuvent être envoyés dans /Lynx sur la carte.",
+    "Give either a NanoQL/Drive1 path or --card-folder.":
+        "Donnez soit un chemin dans NanoQL/Drive1, soit --card-folder.",
     "microSD upload": "Envoi sur la microSD",
     "The microSD did not finish writing the file.": "La microSD n'a pas fini d'écrire le fichier.",
     "The file on the microSD has a different size or CRC32.":

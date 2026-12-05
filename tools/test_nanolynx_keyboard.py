@@ -250,5 +250,85 @@ class LinkPatience(unittest.TestCase):
             self.link.key_event(0x04, True)
 
 
+class CardUpload(unittest.TestCase):
+    """lynx-put and --card-folder: a path from the card root when the firmware allows it."""
+
+    class Link(nl.NanoLynxLink):
+        def __init__(self, capabilities=0x7F):
+            self.port, self.sequence, self.fs_capabilities = "test", 0, 0
+            self.serial = type("Serial", (), {"timeout": 2.0})()
+            self.capabilities, self.requests, self.received = capabilities, [], b""
+
+        def transact(self, request):
+            self.requests.append(request)
+            if request[0] == nl.CMD_FS_INFO:
+                return b"NFS1" + bytes((1, self.capabilities, 200)) + b"MD10"
+            if request[0] == nl.CMD_FS_PUT_BEGIN:
+                self.size = int.from_bytes(request[1:5], "big")
+                self.crc = int.from_bytes(request[5:9], "big")
+                return b""
+            if request[0] == nl.CMD_FS_PUT_DATA:
+                self.received += request[5:]
+                answer = len(self.received).to_bytes(4, "big")
+                if len(self.received) == self.size:
+                    answer += self.size.to_bytes(4, "big") + self.crc.to_bytes(4, "big")
+                return answer
+            raise AssertionError(hex(request[0]))
+
+        def close(self):
+            pass
+
+    def put_paths(self, link):
+        return [r[9:] for r in link.requests if r[0] == nl.CMD_FS_PUT_BEGIN]
+
+    def test_card_path(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "GAME.TAP"
+            source.write_bytes(bytes(range(256)) * 3)
+            link = self.Link()
+            link.filesystem_put(source, "Lynx/Tapes/GAME.TAP", card=True)
+            self.assertEqual(self.put_paths(link), [b"/Lynx/Tapes/GAME.TAP"])
+            self.assertEqual(link.received, source.read_bytes())
+            link = self.Link()
+            link.filesystem_put(source, "Lynx/GAME.TAP")
+            self.assertEqual(self.put_paths(link), [b"Lynx/GAME.TAP"])
+
+    def test_old_firmware_refuses(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "GAME.TAP"
+            source.write_bytes(b"x")
+            link = self.Link(0x3F)
+            with self.assertRaises(RuntimeError):
+                link.filesystem_put(source, "Lynx/Tapes/GAME.TAP", card=True)
+            self.assertEqual(self.put_paths(link), [])
+
+    def test_lynx_put_folders(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            names = ["GAME.TAP", "song.wav", "WORK.LDF", "notes.txt"]
+            for name in names:
+                (Path(folder) / name).write_bytes(b"data")
+            link = self.Link()
+            argv = ["nanolynx_link.py", "lynx-put", *(str(Path(folder) / n) for n in names)]
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(nl, "find_port", lambda p: "test"), \
+                    mock.patch.object(nl, "NanoLynxLink", lambda port: link), redirect_stdout(io.StringIO()):
+                link.received = b""
+                original = link.transact
+
+                def transact(request):
+                    if request[0] == nl.CMD_FS_PUT_BEGIN:
+                        link.received = b""
+                    return original(request)
+                link.transact = transact
+                self.assertEqual(nl.main(), 0)
+            self.assertEqual(self.put_paths(link), [b"/Lynx/Tapes/GAME.TAP", b"/Lynx/Tapes/song.wav",
+                                                    b"/Lynx/Disks/WORK.LDF", b"/Lynx/notes.txt"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

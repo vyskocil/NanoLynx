@@ -24,10 +24,13 @@ command 5 in the FPGA), a sign as the US QWERTY key and Shift that type it.
     python3 tools/nanolynx_link.py keymap            what each key will give
     python3 tools/nanolynx_link.py fpga impl/pnr/NanoLynx.fs
     python3 tools/nanolynx_link.py fpga-flash impl/pnr/NanoLynx.fs --yes
+    python3 tools/nanolynx_link.py lynx-put GAME.TAP WORK.LDF  to /Lynx/Tapes, /Lynx/Disks
+    python3 tools/nanolynx_link.py sd-put GAME.TAP --card-folder /Lynx/Tapes
     python3 tools/nanolynx_link.py sd-list Lynx
-    python3 tools/nanolynx_link.py sd-put GAME.TAP Lynx/GAME.TAP
 
-The firmware's file commands only reach the folder NanoQL/Drive1 of the card.
+Listing, deleting and making folders only reach the folder NanoQL/Drive1 of the
+card. Since NanoQL v0.3.10 the firmware also writes a file anywhere on the card
+(capability bit 0x40): lynx-put and sd-put --card-folder use that.
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
@@ -84,6 +87,8 @@ SD_COMMIT_STALL_TIMEOUT = 120.0
 
 CMD_KEY = 0x05
 CMD_FS_INFO = 0xE0
+FS_CARD_UPLOAD = 0x40       # FS_INFO capability: PUT and GET take a path from the card root
+LYNX_FOLDERS = {".tap": "Lynx/Tapes", ".wav": "Lynx/Tapes", ".tzx": "Lynx/Tapes", ".ldf": "Lynx/Disks"}
 CMD_FS_LIST_BEGIN = 0xE1
 CMD_FS_LIST_NEXT = 0xE2
 CMD_FS_PUT_BEGIN = 0xE3
@@ -219,6 +224,7 @@ class NanoLynxLink:
         self.timeout = timeout
         self.serial = serial.Serial(port, 115200, timeout=timeout, write_timeout=timeout)
         self.sequence = 0
+        self.fs_capabilities = 0
 
     def close(self) -> None:
         try:
@@ -329,6 +335,7 @@ class NanoLynxLink:
         response = self.transact(bytes((CMD_FS_INFO,)))
         if len(response) < 7 or response[:4] != b"NFS1":
             raise RuntimeError(tr("This BL616 firmware has no microSD file access."))
+        self.fs_capabilities = response[5]
         return response[7:].decode("ascii", errors="replace") if len(response) > 7 else "legacy"
 
     def filesystem_cancel(self) -> None:
@@ -365,8 +372,8 @@ class NanoLynxLink:
         self.filesystem_info()
         self.transact(bytes((CMD_FS_DELETE,)) + path)
 
-    def filesystem_crc32(self, remote_path: str) -> tuple[int, int]:
-        path = remote_path_bytes(remote_path)
+    def filesystem_crc32(self, remote_path: str, card: bool = False) -> tuple[int, int]:
+        path = (b"/" if card else b"") + remote_path_bytes(remote_path)
         response = self.transact(bytes((CMD_FS_GET_BEGIN,)) + path)
         if len(response) != 4:
             raise RuntimeError("Invalid file verification response.")
@@ -390,7 +397,9 @@ class NanoLynxLink:
             raise
         return size, checksum & 0xFFFFFFFF
 
-    def filesystem_put(self, source: Path, remote_path: str) -> None:
+    def filesystem_put(self, source: Path, remote_path: str, card: bool = False) -> None:
+        """Copy a file to NanoQL/Drive1/remote_path, or with card to /remote_path
+        (missing folders are made, a file of the same name is replaced)."""
         source = source.expanduser().resolve()
         if not source.is_file():
             raise FileNotFoundError(tr("File not found: {name}", name=source))
@@ -398,11 +407,18 @@ class NanoLynxLink:
         size = source.stat().st_size
         checksum = file_crc32(source)
         self.filesystem_info()
+        if card and not self.fs_capabilities & FS_CARD_UPLOAD:
+            raise RuntimeError(tr("This BL616 firmware only writes inside NanoQL/Drive1: update it with "
+                                  "NanoQL Assistant (NanoQL v0.3.10 or later)."))
+        location = "/" + path.decode("ascii") if card else "NanoQL/Drive1/" + path.decode("ascii")
+        if card:
+            path = b"/" + path
         normal_timeout = self.serial.timeout
         # Some cards pause for seconds while they erase a flash block.
         self.serial.timeout = max(float(normal_timeout or 0), 15.0)
         try:
-            print(tr("Sending {name} to NanoQL/Drive1/{path} ({size} bytes)...", name=source.name, path=remote_path, size=size), flush=True)
+            print(tr("Sending {name} to {path} ({size} bytes)...", name=source.name, path=location, size=size),
+                  flush=True)
             self.transact(bytes((CMD_FS_PUT_BEGIN,)) + size.to_bytes(4, "big")
                           + checksum.to_bytes(4, "big") + path)
             sent = 0
@@ -437,7 +453,7 @@ class NanoLynxLink:
                         try:
                             response = self.transact(bytes((CMD_FS_PUT_COMMIT,)))
                         except RuntimeError:
-                            remote_size, remote_crc = self.filesystem_crc32(remote_path)
+                            remote_size, remote_crc = self.filesystem_crc32(remote_path, card)
                             if (remote_size, remote_crc) != (size, checksum):
                                 raise first_error
                             response = remote_size.to_bytes(4, "big") + remote_crc.to_bytes(4, "big")
@@ -1082,9 +1098,12 @@ def main() -> int:
     sd_list.add_argument("path", nargs="?", default="")
     sd_list.add_argument("--json", action="store_true")
     sd_list.add_argument("--create", action="store_true", help="create the folder if missing")
-    sd_put = commands.add_parser("sd-put", help="copy a file into NanoQL/Drive1")
+    lynx_put = commands.add_parser("lynx-put", help="copy tapes to /Lynx/Tapes and disks to /Lynx/Disks")
+    lynx_put.add_argument("sources", type=Path, nargs="+")
+    sd_put = commands.add_parser("sd-put", help="copy a file into NanoQL/Drive1 (or --card-folder)")
     sd_put.add_argument("source", type=Path)
-    sd_put.add_argument("destination")
+    sd_put.add_argument("destination", nargs="?", help="path in NanoQL/Drive1")
+    sd_put.add_argument("--card-folder", help="folder from the card root instead, e.g. /Lynx/Tapes")
     sd_delete = commands.add_parser("sd-delete", help="delete a file of NanoQL/Drive1")
     sd_delete.add_argument("path")
     sd_mkdir = commands.add_parser("sd-mkdir", help="create a folder in NanoQL/Drive1")
@@ -1113,6 +1132,9 @@ def main() -> int:
             print(tr("NanoQL Link on {port}: the BL616 firmware answers (build {build}).", port=link.port, build=build))
             entries = link.filesystem_list("")
             print(tr("microSD NanoQL/Drive1: {count} entries.", count=len(entries)))
+            print(tr("Files can be sent to /Lynx on the card.") if link.fs_capabilities & FS_CARD_UPLOAD
+                  else tr("This BL616 firmware only writes inside NanoQL/Drive1: update it with "
+                          "NanoQL Assistant (NanoQL v0.3.10 or later)."))
         elif args.command == "keyboard":
             interactive_keyboard(link, not args.shifted_digits, args.stop_file, args.option_file,
                                  not args.small_letters)
@@ -1128,7 +1150,19 @@ def main() -> int:
             else:
                 for name, size, is_dir in sorted(entries, key=lambda e: (not e[2], e[0].lower())):
                     print(f"{'<DIR>' if is_dir else size:>10}  {name}")
+        elif args.command == "lynx-put":
+            for source in args.sources:
+                folder = LYNX_FOLDERS.get(source.suffix.lower(), "Lynx")
+                link.filesystem_put(source, f"{folder}/{source.name}", card=True)
+        elif args.command == "sd-put" and args.card_folder is not None:
+            if args.destination is not None:
+                raise ValueError(tr("Give either a NanoQL/Drive1 path or --card-folder."))
+            folder = args.card_folder.replace("\\", "/").strip("/")
+            link.filesystem_put(args.source, f"{folder}/{args.source.name}" if folder else args.source.name,
+                                card=True)
         elif args.command == "sd-put":
+            if args.destination is None:
+                raise ValueError(tr("A path inside NanoQL/Drive1 is required."))
             parts = args.destination.replace("\\", "/").strip("/").split("/")
             for depth in range(1, len(parts)):
                 folder = "/".join(parts[:depth])

@@ -101,10 +101,13 @@ la place libérée par le rendu ligne par ligne.
 | ROM (racine de la carte) | `QL.rom`, `IPC.rom`, `QSound.rom` | `lynx_boot.rom` |
 | Réglages du menu F12 | `nanoql.ini` | `nanolynx.ini` |
 | Images | `NanoQL/` (Microdrives…) | `Lynx/Tapes`, `Lynx/Disks` |
-| Envoi par NanoQL Link | `NanoQL/Drive1` | `NanoQL/Drive1/Lynx` |
+| Envoi par NanoQL Link | `NanoQL/Drive1` | `Lynx/Tapes`, `Lynx/Disks` |
 
 `prepare_sd_card.py` ne supprime rien et ne touche à aucun fichier de NanoQL. Le BL616 garde le même
-firmware : seul le bitstream du FPGA change d'une machine à l'autre.
+firmware : seul le bitstream du FPGA change d'une machine à l'autre. L'envoi dans `Lynx/` demande le
+firmware BL616 de NanoQL v0.3.10 ou plus récent (à installer avec l'Assistant NanoQL) ; les fichiers
+envoyés avant dans `NanoQL/Drive1/Lynx` peuvent être déplacés dans `Lynx/Tapes` et `Lynx/Disks` avec
+la carte dans l'ordinateur.
 
 ### Menu (F12)
 
@@ -220,12 +223,15 @@ python3 tools/nanolynx_assistant.pyw
   les touches arrivent ensuite, comme celles du clavier USB.
 - **Carte microSD** : préparer une carte branchée sur l'ordinateur (ROM, dossiers, disquettes
   vierges), créer un fichier disquette vierge, ou envoyer des cassettes et disquettes sur la carte
-  restée dans NanoLynx. Le firmware ne donne accès qu'au dossier `NanoQL/Drive1` : les fichiers vont
-  dans `NanoQL/Drive1/Lynx`, à ouvrir depuis *Tape* ou *Disk* dans le menu F12.
+  restée dans NanoLynx. Les cassettes (`.TAP`, `.WAV`) vont dans `Lynx/Tapes`, les disquettes
+  (`.LDF`) dans `Lynx/Disks`, à part des fichiers du QL, à ouvrir depuis *Tape* ou *Disk* dans le menu
+  F12. Un fichier du même nom est remplacé. Il faut le firmware BL616 de NanoQL v0.3.10 ou plus
+  récent ; il ne permet ni de lister ni de supprimer ces fichiers par la liaison (seul
+  `NanoQL/Drive1` le permet).
 - **FPGA** : charger un bitstream `.fs` jusqu'à l'extinction, ou l'écrire dans la Flash.
 
-En ligne de commande, `tools/nanolynx_link.py` fait la même chose (`keyboard`, `keymap`, `sd-list`,
-`sd-put`, `fpga`, `fpga-flash`) ; `python3 tools/nanolynx_link.py keymap` affiche ce que donne
+En ligne de commande, `tools/nanolynx_link.py` fait la même chose (`keyboard`, `keymap`, `lynx-put`,
+`sd-put --card-folder`, `sd-list`, `fpga`, `fpga-flash`) ; `python3 tools/nanolynx_link.py keymap` affiche ce que donne
 chaque touche. `tools/test_nanolynx_keyboard.py` vérifie la traduction sans carte.
 
 Le clavier distant de NanoQL Assistant marche aussi, mais il envoie des caractères préparés pour le QL :
@@ -515,10 +521,12 @@ line-by-line renderer freed.
 | ROM (card root) | `QL.rom`, `IPC.rom`, `QSound.rom` | `lynx_boot.rom` |
 | F12 menu settings | `nanoql.ini` | `nanolynx.ini` |
 | Images | `NanoQL/` (Microdrives…) | `Lynx/Tapes`, `Lynx/Disks` |
-| Sent through NanoQL Link | `NanoQL/Drive1` | `NanoQL/Drive1/Lynx` |
+| Sent through NanoQL Link | `NanoQL/Drive1` | `Lynx/Tapes`, `Lynx/Disks` |
 
 `prepare_sd_card.py` deletes nothing and touches none of NanoQL's files. The BL616 keeps the same
-firmware: only the FPGA bitstream changes from one machine to the other.
+firmware: only the FPGA bitstream changes from one machine to the other. Sending to `Lynx/` needs the
+BL616 firmware of NanoQL v0.3.10 or later (installed with NanoQL Assistant); files sent earlier to
+`NanoQL/Drive1/Lynx` can be moved to `Lynx/Tapes` and `Lynx/Disks` with the card in the computer.
 
 ### Menu (F12)
 
@@ -632,13 +640,15 @@ python3 tools/nanolynx_assistant.pyw
   keyboard waits up to 30 s instead of stopping, and the keys arrive afterwards, as the USB
   keyboard's do.
 - **microSD card**: prepare a card plugged into the computer (ROM, folders, blank disks), create a
-  blank disk file, or send tapes and disks to the card left in NanoLynx. The firmware only gives
-  access to the `NanoQL/Drive1` folder: the files go to `NanoQL/Drive1/Lynx`, to be opened from
-  *Tape* or *Disk* in the F12 menu.
+  blank disk file, or send tapes and disks to the card left in NanoLynx. Tapes (`.TAP`, `.WAV`) go
+  to `Lynx/Tapes`, disks (`.LDF`) to `Lynx/Disks`, apart from the QL's files, to be opened from
+  *Tape* or *Disk* in the F12 menu. A file of the same name is replaced. This needs the BL616
+  firmware of NanoQL v0.3.10 or later; it can neither list nor delete these files over the link
+  (only `NanoQL/Drive1` allows that).
 - **FPGA**: load a `.fs` bitstream until power off, or write it to the Flash.
 
-On the command line, `tools/nanolynx_link.py` does the same (`keyboard`, `keymap`, `sd-list`,
-`sd-put`, `fpga`, `fpga-flash`); `python3 tools/nanolynx_link.py keymap` shows what each key gives.
+On the command line, `tools/nanolynx_link.py` does the same (`keyboard`, `keymap`, `lynx-put`,
+`sd-put --card-folder`, `sd-list`, `fpga`, `fpga-flash`); `python3 tools/nanolynx_link.py keymap` shows what each key gives.
 `tools/test_nanolynx_keyboard.py` checks the translation without a board.
 
 NanoQL Assistant's remote keyboard works too, but it sends characters prepared for the QL: NanoLynx

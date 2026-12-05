@@ -35,7 +35,6 @@ REPOSITORY = TOOLS.parent
 LINK = TOOLS / "nanolynx_link.py"
 SETTINGS = Path(os.environ.get("APPDATA", Path.home())) / (
     "NanoLynx Assistant.json" if os.name == "nt" else ".nanolynx_assistant.json")
-REMOTE_FOLDER = "Lynx"
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 OPTION_FILE = Path(tempfile.gettempdir()) / "nanolynx_keyboard_options.json"
 
@@ -79,14 +78,15 @@ FRENCH = {
     "Create a blank disk file...": "Créer un fichier disquette vierge...",
     "Card in NanoLynx (through NanoQL Link)": "Carte dans NanoLynx (par NanoQL Link)",
     "remote_help": (
-        "Le firmware NanoQL n'accède qu'au dossier NanoQL/Drive1 de la carte : les fichiers vont dans "
-        "NanoQL/Drive1/Lynx. Dans le menu F12, Tape ou Disk, ouvrez ce dossier."
+        "Les fichiers vont dans le dossier Lynx de la carte, à part de ceux du QL : les cassettes "
+        "(.TAP, .WAV) dans Lynx/Tapes, les disquettes (.LDF) dans Lynx/Disks. Un fichier du même nom "
+        "est remplacé : ne remplacez pas la disquette dont le Lynx se sert. Il faut le firmware BL616 "
+        "de NanoQL v0.3.10 ou plus récent. Il ne permet ni de lister ni de supprimer ces fichiers par "
+        "la liaison : faites-le avec la carte dans l'ordinateur. Dans le menu F12, Tape ou Disk, "
+        "ouvrez ces dossiers."
     ),
-    "Name": "Nom",
-    "Size": "Taille",
     "Send files...": "Envoyer des fichiers...",
     "New blank disk...": "Nouvelle disquette vierge...",
-    "Delete": "Supprimer",
     "fpga_help": (
         "Charge un bitstream NanoLynx (.fs de Gowin) par NanoQL Link. « Charger » dure jusqu'à "
         "l'extinction de la carte ; « Écrire en Flash » remplace le bitstream avec lequel la carte démarre."
@@ -96,7 +96,6 @@ FRENCH = {
     "Write to Flash (permanent)": "Écrire en Flash (permanent)",
     "Replace the bitstream in the FPGA Flash with {name}?":
         "Remplacer le bitstream de la Flash du FPGA par {name} ?",
-    "Delete {name} from the card?": "Supprimer {name} de la carte ?",
     "Disk name (8 characters, .LDF added):": "Nom de la disquette (8 caractères, .LDF ajouté) :",
     "Choose the card folder first.": "Choisissez d'abord le dossier de la carte.",
     "Stop the keyboard first: it uses the link.": "Arrêtez d'abord le clavier : il occupe la liaison.",
@@ -127,8 +126,11 @@ ENGLISH = {
         "and Accessibility."
     ),
     "remote_help": (
-        "The NanoQL firmware only reaches the NanoQL/Drive1 folder of the card: the files go to "
-        "NanoQL/Drive1/Lynx. In the F12 menu, Tape or Disk, open that folder."
+        "The files go to the Lynx folder of the card, apart from the QL's: tapes (.TAP, .WAV) to "
+        "Lynx/Tapes, disks (.LDF) to Lynx/Disks. A file of the same name is replaced: do not replace "
+        "the disk the Lynx is using. This needs the BL616 firmware of NanoQL v0.3.10 or later. It "
+        "can neither list nor delete these files over the link: do that with the card in the "
+        "computer. In the F12 menu, Tape or Disk, open these folders."
     ),
     "fpga_help": (
         "Load a NanoLynx bitstream (.fs from Gowin) through NanoQL Link. \"Load\" lasts until the "
@@ -307,16 +309,10 @@ class Assistant(tk.Tk):
         remote = self._text(ttk.LabelFrame(parent, padding=8), "Card in NanoLynx (through NanoQL Link)")
         remote.pack(fill="both", expand=True, pady=(10, 0))
         self._paragraph(remote, "remote_help")
-        self.files = ttk.Treeview(remote, columns=("size",), height=5, selectmode="extended")
-        self.files.column("#0", width=320)
-        self.files.column("size", width=100, anchor="e")
-        self.texts.append(((self.files, "#0"), "heading", "Name"))
-        self.texts.append(((self.files, "size"), "heading", "Size"))
-        self.files.pack(fill="both", expand=True)
         actions = ttk.Frame(remote)
         actions.pack(anchor="w", pady=(6, 0))
-        for text, command in (("Refresh", self.list_remote), ("Send files...", self.send_files),
-                              ("New blank disk...", self.remote_blank_disk), ("Delete", self.delete_remote)):
+        for text, command in (("Send files...", self.send_files),
+                              ("New blank disk...", self.remote_blank_disk)):
             button = self._text(ttk.Button(actions, command=command), text)
             button.pack(side="left", padx=(0, 6))
             self.link_widgets.append(button)
@@ -486,11 +482,7 @@ class Assistant(tk.Tk):
             self.progress.configure(mode="determinate", value=int(match.group(1)))
             if not line.endswith("\n"):
                 return                       # progress updates do not fill the log
-        if self.capture is not None:
-            self.capture.append(line)
         self._append(line)
-
-    capture: list[str] | None = None
 
     def _refresh_buttons(self) -> None:
         keyboard = self._keyboard_active()
@@ -555,29 +547,12 @@ class Assistant(tk.Tk):
             command.append("--small-letters")
         self.run([command], "Show what each key gives", uses_link=False)
 
-    def list_remote(self) -> None:
-        if self.busy or self._keyboard_active():
-            return
-        self.capture = []
-
-        def show() -> None:
-            lines, self.capture = self.capture or [], None
-            self.files.delete(*self.files.get_children())
-            for line in lines:
-                if line.startswith("["):
-                    for entry in sorted(json.loads(line), key=lambda e: (not e["dir"], e["name"].lower())):
-                        name = entry["name"] + ("/" if entry["dir"] else "")
-                        self.files.insert("", "end", iid=entry["name"], text=name,
-                                          values=("" if entry["dir"] else f"{entry['size']:,}".replace(",", " "),))
-        # NanoQL/Drive1/Lynx is created when it does not exist yet.
-        self.run([self.link_command("sd-list", REMOTE_FOLDER, "--json", "--create")], "Refresh", show)
-
     def send_files(self) -> None:
         names = filedialog.askopenfilenames(filetypes=[
             (self.t("Tapes and disks"), "*.tap *.TAP *.wav *.WAV *.ldf *.LDF"), (self.t("All files"), "*")])
         if names:
-            commands = [self.link_command("sd-put", name, f"{REMOTE_FOLDER}/{Path(name).name}") for name in names]
-            self.run(commands, "Send files...", self.list_remote)
+            # Tapes to /Lynx/Tapes, disks to /Lynx/Disks: one link session for all of them.
+            self.run([self.link_command("lynx-put", *names)], "Send files...")
 
     def remote_blank_disk(self) -> None:
         name = simpledialog.askstring(self.t("New blank disk..."), self.t("Disk name (8 characters, .LDF added):"),
@@ -587,16 +562,8 @@ class Assistant(tk.Tk):
             return
         local = Path(tempfile.gettempdir()) / f"{name}.LDF"
         self.run([[sys.executable, str(TOOLS / "make_blank_ldf.py"), "--force", str(local)],
-                  self.link_command("sd-put", str(local), f"{REMOTE_FOLDER}/{name}.LDF")],
-                 "New blank disk...", self.list_remote)
-
-    def delete_remote(self) -> None:
-        selected = [name for name in self.files.selection() if not self.files.item(name, "text").endswith("/")]
-        if not selected or not messagebox.askyesno(
-                self.t("Delete"), self.t("Delete {name} from the card?").format(name=", ".join(selected))):
-            return
-        self.run([self.link_command("sd-delete", f"{REMOTE_FOLDER}/{name}") for name in selected],
-                 "Delete", self.list_remote)
+                  self.link_command("lynx-put", str(local))],
+                 "New blank disk...")
 
     def program_fpga(self, flash: bool) -> None:
         path = Path(self.bitstream.get())
