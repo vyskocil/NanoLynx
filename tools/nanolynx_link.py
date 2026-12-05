@@ -1,0 +1,1158 @@
+#!/usr/bin/env python3
+"""NanoLynx Link: the computer's keyboard, microSD and FPGA through the BL616.
+
+NanoLynx runs the NanoQL BL616 firmware, whose USB serial link (NanoQL Link)
+carries key events to the FPGA, files to the microSD and bitstreams to the
+FPGA. This is the Lynx side of tools/nanoql_link.py of NanoQL, without what
+only the QL has (68000 debugger, QDOS, Microdrives, QL screen captures).
+
+The remote keyboard reads the physical key and asks the computer's own layout
+(macOS or Windows) which character it gives, then sends that character the way
+the Lynx types it:
+  - letters are the Lynx's: no Shift gives the capital, Shift the small letter;
+  - the number row gives its digit without Shift and its sign with Shift, as
+    on the Lynx (--shifted-digits gives the computer's own way instead);
+  - every other sign is the one printed on the key (AZERTY or QWERTY, Mac or
+    PC); NanoLynx presses the Lynx key giving it and sets the Lynx Shift;
+    a character the Lynx lacks gives the other one of its key (é/2: 2);
+  - Return, Backspace (DELETE), Escape, the arrows, Caps Lock (SHIFT LOCK),
+    End, Tab, Ctrl and the function keys are passed as they are.
+Each key goes as a raw USB usage (NanoQL Link's two-byte key request, HID
+command 5 in the FPGA), a sign as the US QWERTY key and Shift that type it.
+
+    python3 tools/nanolynx_link.py keyboard          F6 stops, F12 is the menu
+    python3 tools/nanolynx_link.py keymap            what each key will give
+    python3 tools/nanolynx_link.py fpga impl/pnr/NanoLynx.fs
+    python3 tools/nanolynx_link.py fpga-flash impl/pnr/NanoLynx.fs --yes
+    python3 tools/nanolynx_link.py sd-list Lynx
+    python3 tools/nanolynx_link.py sd-put GAME.TAP Lynx/GAME.TAP
+
+The firmware's file commands only reach the folder NanoQL/Drive1 of the card.
+SPDX-License-Identifier: GPL-3.0-or-later
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+import platform
+import queue
+import re
+import struct
+import subprocess
+import sys
+import time
+import zlib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from nanolynx_text import tr  # noqa: E402
+
+
+def install_python_packages(*packages: str) -> None:
+    command = [sys.executable, "-m", "pip", "install", *packages]
+    try:
+        subprocess.check_call(command)
+    except subprocess.CalledProcessError:
+        if platform.system() != "Darwin":
+            raise
+        subprocess.check_call(command[:4] + ["--user", "--break-system-packages", *packages])
+
+
+try:
+    import serial
+    from serial.tools import list_ports
+except ImportError:
+    install_python_packages("pyserial")
+    import serial
+    from serial.tools import list_ports
+if not hasattr(serial, "Serial"):
+    # The unrelated PyPI package "serial" installs over pyserial's own folder.
+    raise SystemExit(tr("This Python's pyserial is hidden by the package \"serial\". Repair it with:\n"
+                        "{python} -m pip install --force-reinstall pyserial", python=sys.executable))
+
+
+# --- NanoQL Link protocol (BL616 firmware) ----------------------------------
+
+REQUEST_MAGIC = b"NQ"
+RESPONSE_MAGIC = b"QN"
+PROTOCOL_VERSION = 1
+MAX_LINK_PAYLOAD = 245
+SD_COMMIT_STALL_TIMEOUT = 120.0
+
+CMD_KEY = 0x05
+CMD_FS_INFO = 0xE0
+CMD_FS_LIST_BEGIN = 0xE1
+CMD_FS_LIST_NEXT = 0xE2
+CMD_FS_PUT_BEGIN = 0xE3
+CMD_FS_PUT_DATA = 0xE4
+CMD_FS_PUT_COMMIT = 0xE5
+CMD_FS_GET_BEGIN = 0xE6
+CMD_FS_GET_DATA = 0xE7
+CMD_FS_GET_END = 0xE8
+CMD_FS_DELETE = 0xE9
+CMD_FS_MKDIR = 0xEA
+CMD_FS_CANCEL = 0xEB
+CMD_FPGA_BEGIN = 0xF0
+CMD_FPGA_DATA = 0xF1
+CMD_FPGA_PROGRAM = 0xF2
+CMD_FPGA_FLASH_BEGIN = 0xF3
+CMD_FPGA_FLASH_PROGRAM = 0xF4
+CMD_FPGA_FLASH_DIAGNOSTIC = 0xF6
+CMD_FPGA_JTAG_DIAGNOSTIC = 0xF7
+
+GOWIN_BITSTREAM_MIN_SIZE = 256 * 1024
+GOWIN_BITSTREAM_MAX_SIZE = 2 * 1024 * 1024
+GOWIN_PREAMBLE = b"\xff" * 22 + b"\xa5\xc3"
+GOWIN_GW2AR18_DEVICE_ID = b"\x08\x1b"
+
+FIRMWARE_ERRORS = {
+    1: "unsupported protocol version",
+    2: "invalid request CRC",
+    3: "invalid request length",
+    4: "invalid FPGA bitstream size",
+    5: "unable to initialize FPGA JTAG programming",
+    6: "FPGA transfer is not initialized or has an inconsistent length",
+    7: "direct FPGA transfer failed",
+    8: "invalid FPGA bitstream size or CRC",
+    9: "FPGA JTAG programming failed",
+    10: "FPGA configuration Flash was not detected or is protected",
+    11: "FPGA configuration Flash erase, write, or verification failed",
+    12: "FPGA configuration Flash finalization failed",
+    20: "microSD filesystem is not ready",
+    21: "invalid path",
+    22: "another microSD file operation is active",
+    23: "microSD I/O error",
+    24: "uploaded file failed size or CRC verification",
+    25: "file or directory not found",
+    26: "file or directory already exists",
+    27: "filename is too long",
+    28: "microSD is write-protected",
+    29: "microSD operation was denied",
+}
+
+FATFS_ERRORS = {
+    1: "FR_DISK_ERR", 2: "FR_INT_ERR", 3: "FR_NOT_READY", 4: "FR_NO_FILE",
+    5: "FR_NO_PATH", 6: "FR_INVALID_NAME", 7: "FR_DENIED", 8: "FR_EXIST",
+    9: "FR_INVALID_OBJECT", 10: "FR_WRITE_PROTECTED", 11: "FR_INVALID_DRIVE",
+    12: "FR_NOT_ENABLED", 13: "FR_NO_FILESYSTEM", 14: "FR_MKFS_ABORTED",
+    15: "FR_TIMEOUT", 16: "FR_LOCKED", 17: "FR_NOT_ENOUGH_CORE",
+    18: "FR_TOO_MANY_OPEN_FILES", 19: "FR_INVALID_PARAMETER",
+}
+
+
+def crc8(data: bytes) -> int:
+    value = 0
+    for byte in data:
+        value ^= byte
+        for _ in range(8):
+            value = ((value << 1) ^ 0x07) & 0xFF if value & 0x80 else (value << 1) & 0xFF
+    return value
+
+
+class LinkResponseError(RuntimeError):
+    """The BL616 gave no answer, or a damaged one (its message may be translated)."""
+
+
+def is_link_response_error(error: Exception) -> bool:
+    if isinstance(error, LinkResponseError):
+        return True
+    return any(fragment in str(error) for fragment in (
+        "Missing or invalid response", "Incomplete link response",
+        "Invalid link version or sequence", "Invalid link CRC",
+    ))
+
+
+def is_link_port(port) -> bool:
+    description = f"{port.description} {port.manufacturer or ''}".lower()
+    return ((port.vid == 0xFFFF and port.pid == 0x4E51) or "nanoql" in description
+            or "bouffalo" in description or "bl616" in description)
+
+
+def find_port(explicit: str | None) -> str:
+    if explicit:
+        return explicit
+    candidates = [port.device for port in list_ports.comports() if is_link_port(port)]
+    if len(candidates) == 1:
+        return candidates[0]
+    if not candidates:
+        raise RuntimeError(tr(
+            "No NanoQL Link port: connect the Tang Nano 20K's USB-C port to this computer "
+            "(BL616 with the NanoQL firmware), or give --port."
+        ))
+    raise RuntimeError(tr("Several NanoQL Link ports were found: give --port."))
+
+
+def remote_path_bytes(value: str, *, allow_empty: bool = False) -> bytes:
+    normalized = value.replace("\\", "/").strip("/")
+    if not normalized:
+        if allow_empty:
+            return b""
+        raise ValueError(tr("A path inside NanoQL/Drive1 is required."))
+    if any(part in ("", ".", "..") for part in normalized.split("/")):
+        raise ValueError(tr("Paths cannot contain empty, '.' or '..' components."))
+    try:
+        encoded = normalized.encode("ascii")
+    except UnicodeEncodeError as error:
+        raise ValueError(tr("Paths support printable ASCII characters only.")) from error
+    forbidden = set(b'\\:*?"<>|')
+    if any(byte < 0x20 or byte > 0x7E or byte in forbidden for byte in encoded):
+        raise ValueError(tr("The path contains a character FAT does not accept."))
+    if len(encoded) > 200:
+        raise ValueError(tr("The path cannot exceed 200 characters."))
+    return encoded
+
+
+def file_crc32(path: Path) -> int:
+    checksum = 0
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            checksum = zlib.crc32(block, checksum)
+    return checksum & 0xFFFFFFFF
+
+
+class NanoLynxLink:
+    def __init__(self, port: str, timeout: float = 2.0):
+        self.port = port
+        self.timeout = timeout
+        self.serial = serial.Serial(port, 115200, timeout=timeout, write_timeout=timeout)
+        self.sequence = 0
+
+    def close(self) -> None:
+        try:
+            self.serial.close()
+        except (serial.SerialException, PermissionError, OSError):
+            # FPGA programming restarts the BL616: the port may already be gone.
+            pass
+
+    def _reconnect(self, deadline: float) -> None:
+        try:
+            self.serial.close()
+        except Exception:
+            pass
+        print("\n" + tr("NanoQL Link disconnected; waiting for the serial port..."), flush=True)
+        last_error: Exception | None = None
+        while time.monotonic() < deadline:
+            try:
+                self.serial = serial.Serial(self.port, 115200, timeout=self.timeout,
+                                            write_timeout=self.timeout)
+                time.sleep(0.15)
+                self.serial.reset_input_buffer()
+                print(tr("NanoQL Link reconnected."), flush=True)
+                return
+            except (serial.SerialException, PermissionError, OSError) as error:
+                last_error = error
+                time.sleep(0.25)
+        raise RuntimeError(tr("NanoQL Link did not return on {port}.", port=self.port)) from last_error
+
+    def transact(self, payload: bytes) -> bytes:
+        if not 1 <= len(payload) <= MAX_LINK_PAYLOAD:
+            raise ValueError("A link request holds 1 to 245 bytes.")
+        self.sequence = (self.sequence + 1) & 0xFF
+        body = bytes((PROTOCOL_VERSION, self.sequence, len(payload))) + payload
+        frame = REQUEST_MAGIC + body + bytes((crc8(body),))
+        deadline = time.monotonic() + 15.0
+        attempts = 0
+        while True:
+            try:
+                self.serial.reset_input_buffer()
+                self.serial.write(frame)
+                self.serial.flush()
+                header = self.serial.read(5)
+                if len(header) != 5 or header[:2] != RESPONSE_MAGIC:
+                    raise LinkResponseError(tr(
+                        "Missing or invalid response from the BL616: is the NanoQL firmware installed "
+                        "(FPGA Companion alone has no link)?"
+                    ))
+                version, sequence, length = header[2], header[3], header[4]
+                rest = self.serial.read(length + 1)
+                if len(rest) != length + 1:
+                    raise LinkResponseError(tr("Incomplete link response."))
+                response_body = bytes((version, sequence, length)) + rest[:-1]
+                if version != PROTOCOL_VERSION or sequence != self.sequence:
+                    raise LinkResponseError(tr("Invalid link version or sequence."))
+                if crc8(response_body) != rest[-1]:
+                    raise LinkResponseError(tr("Invalid link CRC."))
+                answer = rest[:-1]
+                if len(answer) == 2 and answer[0] == 0xFF:
+                    code = answer[1]
+                    if code == 3 and len(payload) <= 17 and attempts < 3:
+                        # Windows may drop a frame while the CDC port wakes up.
+                        attempts += 1
+                        time.sleep(0.05)
+                        continue
+                    if 0x40 <= code <= 0x5F:
+                        detail = "FatFs " + FATFS_ERRORS.get(code & 0x1F, f"error {code & 0x1F}")
+                    else:
+                        detail = FIRMWARE_ERRORS.get(code, f"error {code}")
+                    raise RuntimeError(tr("The BL616 firmware rejected the request: {detail}.", detail=detail))
+                return answer
+            except (serial.SerialException, PermissionError, OSError):
+                attempts += 1
+                if attempts > 3 or time.monotonic() >= deadline:
+                    raise
+                self._reconnect(deadline)
+
+    # --- keys ---------------------------------------------------------------
+
+    # The BL616 can stop answering for several seconds while it writes to a slow
+    # microSD (a menu setting saved to the card, for example): key events wait
+    # that long instead of ending the keyboard.
+    KEY_PATIENCE = 30.0
+
+    def key_event(self, usage: int, pressed: bool) -> None:
+        if not 0 <= usage <= 0x7F:
+            raise ValueError("USB usage out of range.")
+        request = bytes((CMD_KEY, usage if pressed else usage | 0x80))
+        deadline = time.monotonic() + self.KEY_PATIENCE
+        waiting = False
+        while True:
+            try:
+                self.transact(request)
+                break
+            except RuntimeError as error:
+                if not is_link_response_error(error) or time.monotonic() >= deadline:
+                    raise
+                if not waiting:
+                    print("\n" + tr("The BL616 is not answering (busy with the microSD?): waiting..."),
+                          flush=True)
+                    waiting = True
+                time.sleep(0.02)      # key events set a state: a retry is harmless
+        if waiting:
+            print(tr("The BL616 answers again."), flush=True)
+
+    # --- microSD (NanoQL/Drive1) ---------------------------------------------
+
+    def filesystem_info(self) -> str:
+        response = self.transact(bytes((CMD_FS_INFO,)))
+        if len(response) < 7 or response[:4] != b"NFS1":
+            raise RuntimeError(tr("This BL616 firmware has no microSD file access."))
+        return response[7:].decode("ascii", errors="replace") if len(response) > 7 else "legacy"
+
+    def filesystem_cancel(self) -> None:
+        self.transact(bytes((CMD_FS_CANCEL,)))
+
+    def filesystem_list(self, remote_path: str = "") -> list[tuple[str, int, bool]]:
+        path = remote_path_bytes(remote_path, allow_empty=True)
+        self.filesystem_info()
+        self.transact(bytes((CMD_FS_LIST_BEGIN,)) + path)
+        entries: list[tuple[str, int, bool]] = []
+        try:
+            while True:
+                response = self.transact(bytes((CMD_FS_LIST_NEXT,)))
+                if response == b"\x00":
+                    return entries
+                if len(response) < 6 or response[0] not in (1, 2) or len(response) != 6 + response[5]:
+                    raise RuntimeError("Invalid directory entry from the BL616.")
+                entries.append((response[6:].decode("ascii"),
+                                int.from_bytes(response[1:5], "big"), response[0] == 2))
+        except Exception:
+            try:
+                self.filesystem_cancel()
+            except Exception:
+                pass
+            raise
+
+    def filesystem_mkdir(self, remote_path: str) -> None:
+        path = remote_path_bytes(remote_path)
+        self.filesystem_info()
+        self.transact(bytes((CMD_FS_MKDIR,)) + path)
+
+    def filesystem_delete(self, remote_path: str) -> None:
+        path = remote_path_bytes(remote_path)
+        self.filesystem_info()
+        self.transact(bytes((CMD_FS_DELETE,)) + path)
+
+    def filesystem_crc32(self, remote_path: str) -> tuple[int, int]:
+        path = remote_path_bytes(remote_path)
+        response = self.transact(bytes((CMD_FS_GET_BEGIN,)) + path)
+        if len(response) != 4:
+            raise RuntimeError("Invalid file verification response.")
+        size = int.from_bytes(response, "big")
+        received = checksum = 0
+        try:
+            while received < size:
+                wanted = min(240, size - received)
+                response = self.transact(bytes((CMD_FS_GET_DATA,)) + received.to_bytes(4, "big")
+                                         + bytes((wanted,)))
+                if not response or response[0] != len(response) - 1 or not 0 < len(response) - 1 <= wanted:
+                    raise RuntimeError("Invalid file verification data.")
+                checksum = zlib.crc32(response[1:], checksum)
+                received += len(response) - 1
+            self.transact(bytes((CMD_FS_GET_END,)))
+        except Exception:
+            try:
+                self.filesystem_cancel()
+            except Exception:
+                pass
+            raise
+        return size, checksum & 0xFFFFFFFF
+
+    def filesystem_put(self, source: Path, remote_path: str) -> None:
+        source = source.expanduser().resolve()
+        if not source.is_file():
+            raise FileNotFoundError(tr("File not found: {name}", name=source))
+        path = remote_path_bytes(remote_path)
+        size = source.stat().st_size
+        checksum = file_crc32(source)
+        self.filesystem_info()
+        normal_timeout = self.serial.timeout
+        # Some cards pause for seconds while they erase a flash block.
+        self.serial.timeout = max(float(normal_timeout or 0), 15.0)
+        try:
+            print(tr("Sending {name} to NanoQL/Drive1/{path} ({size} bytes)...", name=source.name, path=remote_path, size=size), flush=True)
+            self.transact(bytes((CMD_FS_PUT_BEGIN,)) + size.to_bytes(4, "big")
+                          + checksum.to_bytes(4, "big") + path)
+            sent = 0
+            verification = None
+            try:
+                with source.open("rb") as stream:
+                    while True:
+                        block = stream.read(240)
+                        if not block:
+                            break
+                        response = self.transact(bytes((CMD_FS_PUT_DATA,)) + sent.to_bytes(4, "big") + block)
+                        if len(response) not in (4, 12):
+                            raise RuntimeError("Invalid data acknowledgement from the BL616.")
+                        sent += len(block)
+                        if int.from_bytes(response[:4], "big") != sent:
+                            raise RuntimeError("The BL616 acknowledged a wrong offset.")
+                        if len(response) == 12:
+                            verification = response[4:]
+                        print(f"\r{tr('microSD upload')}: {100 if size == 0 else sent * 100 // size:3d}%",
+                              end="", flush=True)
+                print(flush=True)
+                self.serial.timeout = max(self.serial.timeout, 30.0)
+                if verification is not None:
+                    response = verification
+                else:
+                    try:
+                        response = self.transact(bytes((CMD_FS_PUT_COMMIT,)))
+                    except RuntimeError as first_error:
+                        if not is_link_response_error(first_error):
+                            raise
+                        time.sleep(0.25)
+                        try:
+                            response = self.transact(bytes((CMD_FS_PUT_COMMIT,)))
+                        except RuntimeError:
+                            remote_size, remote_crc = self.filesystem_crc32(remote_path)
+                            if (remote_size, remote_crc) != (size, checksum):
+                                raise first_error
+                            response = remote_size.to_bytes(4, "big") + remote_crc.to_bytes(4, "big")
+                deadline = time.monotonic() + SD_COMMIT_STALL_TIMEOUT
+                previous = None
+                while len(response) == 2 and response[0] == 0xFE:
+                    if response[1] != previous:
+                        previous = response[1]
+                        deadline = time.monotonic() + SD_COMMIT_STALL_TIMEOUT
+                    elif time.monotonic() >= deadline:
+                        raise TimeoutError(tr("The microSD did not finish writing the file."))
+                    response = self.transact(bytes((CMD_FS_PUT_COMMIT,)))
+                if len(response) != 8:
+                    raise RuntimeError("Invalid upload verification response.")
+                if (int.from_bytes(response[:4], "big"), int.from_bytes(response[4:], "big")) != (size, checksum):
+                    raise RuntimeError(tr("The file on the microSD has a different size or CRC32."))
+                print(tr("Size and CRC32 verified."), flush=True)
+            except Exception:
+                try:
+                    self.filesystem_cancel()
+                except Exception:
+                    pass
+                raise
+        finally:
+            self.serial.timeout = normal_timeout
+
+    # --- FPGA -----------------------------------------------------------------
+
+    def fpga_flash_diagnostic(self) -> str:
+        response = self.transact(bytes((CMD_FPGA_FLASH_DIAGNOSTIC,)))
+        if len(response) != 9 or response[0] != 0:
+            return "diagnostic response is incomplete"
+        return (f"stage {response[1]}, address 0x{int.from_bytes(response[5:9], 'big'):06x}, "
+                f"status 0x{response[2]:02x}, expected 0x{response[3]:02x}, actual 0x{response[4]:02x}")
+
+    def program_fpga(self, bitstream: bytes, gowin_checksum: int) -> None:
+        checksum = zlib.crc32(bitstream) & 0xFFFFFFFF
+        previous_timeout = self.serial.timeout
+        try:
+            self.transact(bytes((CMD_FPGA_BEGIN,)) + struct.pack(">III", len(bitstream), checksum, gowin_checksum))
+            sent = 0
+            for offset in range(0, len(bitstream), MAX_LINK_PAYLOAD - 1):
+                block = bitstream[offset:offset + MAX_LINK_PAYLOAD - 1]
+                self.transact(bytes((CMD_FPGA_DATA,)) + block)
+                sent += len(block)
+                print(f"\r{tr('FPGA transfer')}: {sent * 100 // len(bitstream):3d}%", end="", flush=True)
+            print(flush=True)
+            self.serial.timeout = 120
+            try:
+                self.transact(bytes((CMD_FPGA_PROGRAM,)))
+            except RuntimeError as error:
+                try:
+                    response = self.transact(bytes((CMD_FPGA_JTAG_DIAGNOSTIC,)))
+                except RuntimeError:
+                    raise error
+                if len(response) == 5 and response[0] == 0:
+                    raise RuntimeError(
+                        f"{error} Gowin status register: 0x{int.from_bytes(response[1:5], 'big'):08x}."
+                    ) from error
+                raise
+        finally:
+            try:
+                self.serial.timeout = previous_timeout
+            except (serial.SerialException, PermissionError, OSError):
+                pass
+
+    def program_fpga_flash(self, bitstream: bytes) -> None:
+        checksum = zlib.crc32(bitstream) & 0xFFFFFFFF
+        previous_timeout = self.serial.timeout
+        try:
+            self.serial.timeout = 15
+            response = self.transact(bytes((CMD_FPGA_FLASH_BEGIN,)) + struct.pack(">II", len(bitstream), checksum))
+            if len(response) != 5 or response[0] != 0:
+                raise RuntimeError("Incomplete FPGA Flash initialization response.")
+            print(tr("FPGA configuration Flash: JEDEC 0x{jedec:06x}.", jedec=int.from_bytes(response[1:4], "big")), flush=True)
+            sent = 0
+            for offset in range(0, len(bitstream), MAX_LINK_PAYLOAD - 1):
+                block = bitstream[offset:offset + MAX_LINK_PAYLOAD - 1]
+                try:
+                    self.transact(bytes((CMD_FPGA_DATA,)) + block)
+                except RuntimeError as error:
+                    raise RuntimeError(tr("{error} Flash diagnostic: {detail}.", error=error,
+                                          detail=self.fpga_flash_diagnostic())) from error
+                sent += len(block)
+                print(f"\r{tr('Programming and verifying FPGA Flash')}: {sent * 100 // len(bitstream):3d}%",
+                      end="", flush=True)
+            print(flush=True)
+            self.serial.timeout = 30
+            try:
+                self.transact(bytes((CMD_FPGA_FLASH_PROGRAM,)))
+            except RuntimeError as error:
+                raise RuntimeError(tr("{error} Flash diagnostic: {detail}.", error=error,
+                                          detail=self.fpga_flash_diagnostic())) from error
+        finally:
+            try:
+                self.serial.timeout = previous_timeout
+            except (serial.SerialException, PermissionError, OSError):
+                pass
+
+
+def _validate_gowin_binary(data: bytes, source: Path) -> None:
+    if data.startswith(b"BFNP"):
+        raise ValueError(tr("{name} is a BL616 firmware, not an FPGA bitstream.", name=source.name))
+    if not GOWIN_BITSTREAM_MIN_SIZE <= len(data) <= GOWIN_BITSTREAM_MAX_SIZE:
+        raise ValueError(tr("{name} is not a Tang Nano 20K bitstream (size {size}).", name=source.name, size=len(data)))
+    if not data.startswith(GOWIN_PREAMBLE):
+        raise ValueError(tr("{name} is not a Gowin bitstream (no preamble).", name=source.name))
+    if data[30:32] != GOWIN_GW2AR18_DEVICE_ID:
+        raise ValueError(tr("{name} is not for the Tang Nano 20K's GW2AR-18.", name=source.name))
+
+
+def load_gowin_bitstream(source: Path) -> tuple[bytes, int | None]:
+    """Data and Gowin checksum of a .fs (or of a .bin beside its .fs)."""
+    source = source.expanduser().resolve()
+    if not source.is_file():
+        raise FileNotFoundError(tr("File not found: {name}", name=source))
+    fs_path = source if source.suffix.lower() == ".fs" else source.with_suffix(".fs")
+    checksum = None
+    if fs_path.is_file():
+        text = fs_path.read_text(encoding="ascii")
+        if "//Device: GW2AR-18" not in text:
+            raise ValueError(tr("{name} is not a Tang Nano 20K Gowin .fs file.", name=fs_path.name))
+        match = re.search(r"^//CheckSum:\s*0x([0-9a-fA-F]+)\s*$", text, re.MULTILINE)
+        if match is None:
+            raise ValueError(tr("No Gowin CheckSum in {name}.", name=fs_path.name))
+        checksum = int(match.group(1), 16)
+    if source.suffix.lower() == ".fs":
+        bits = "".join(line.strip() for line in text.splitlines()
+                       if line.strip() and not line.strip().startswith("//"))
+        if not bits or len(bits) % 8 or set(bits) - {"0", "1"}:
+            raise ValueError(tr("The bitstream data in {name} is damaged.", name=source.name))
+        data = int(bits, 2).to_bytes(len(bits) // 8, "big")
+    else:
+        data = source.read_bytes()
+    _validate_gowin_binary(data, source)
+    return data, checksum
+
+
+# --- keyboard: host layout ----------------------------------------------------
+
+MOD_LCTRL, MOD_LSHIFT, MOD_LALT, MOD_RCTRL, MOD_RSHIFT, MOD_RALT = 0x68, 0x69, 0x6A, 0x6C, 0x6D, 0x6E
+MODIFIERS = {MOD_LCTRL, MOD_LSHIFT, MOD_LALT, MOD_RCTRL, MOD_RSHIFT, MOD_RALT}
+CAPS_LOCK, F6, F12 = 0x39, 0x3F, 0x45
+NUMBER_ROW = range(0x1E, 0x28)
+
+# Keys passed as they are, never as a character: Return, Escape, Backspace,
+# Tab, Caps Lock, F1-F12, Home/PgUp/Delete/End/PgDn, the arrows, keypad Enter.
+SPECIAL_USAGES = {0x28, 0x29, 0x2A, 0x2B, 0x39, *range(0x3A, 0x46), *range(0x4A, 0x53), 0x58}
+
+# The US QWERTY key and Shift typing each ASCII sign, as NanoQL Link sends
+# them; NanoLynx decodes this pair into the Lynx key giving the character.
+US_KEYS = {
+    "1": (0x1E, False), "2": (0x1F, False), "3": (0x20, False), "4": (0x21, False),
+    "5": (0x22, False), "6": (0x23, False), "7": (0x24, False), "8": (0x25, False),
+    "9": (0x26, False), "0": (0x27, False), " ": (0x2C, False),
+    "-": (0x2D, False), "_": (0x2D, True), "=": (0x2E, False), "+": (0x2E, True),
+    "[": (0x2F, False), "]": (0x30, False), ";": (0x33, False), ":": (0x33, True),
+    "'": (0x34, False), '"': (0x34, True), "`": (0x35, False), ",": (0x36, False),
+    "<": (0x36, True), ".": (0x37, False), ">": (0x37, True), "/": (0x38, False),
+    "?": (0x38, True), "!": (0x1E, True), "@": (0x1F, True), "#": (0x20, True),
+    "$": (0x21, True), "%": (0x22, True), "^": (0x23, True), "&": (0x24, True),
+    "*": (0x25, True), "(": (0x26, True), ")": (0x27, True),
+}
+LYNX_SIGNS = set("1234567890 -_=+[];:'\",<.>/?!@#$%^&*()`")
+
+# (Shift, AltGr/Option) -> character, for one physical key
+CharTable = dict[int, dict[tuple[bool, bool], str]]
+
+MAC_VK_TO_HID = {
+    0: 0x04, 1: 0x16, 2: 0x07, 3: 0x09, 4: 0x0B, 5: 0x0A, 6: 0x1D, 7: 0x1B,
+    8: 0x06, 9: 0x19, 10: 0x64, 11: 0x05, 12: 0x14, 13: 0x1A, 14: 0x08, 15: 0x15,
+    16: 0x1C, 17: 0x17, 18: 0x1E, 19: 0x1F, 20: 0x20, 21: 0x21, 22: 0x23, 23: 0x22,
+    24: 0x2E, 25: 0x26, 26: 0x24, 27: 0x2D, 28: 0x25, 29: 0x27, 30: 0x30, 31: 0x12,
+    32: 0x18, 33: 0x2F, 34: 0x0C, 35: 0x13, 36: 0x28, 37: 0x0F, 38: 0x0D, 39: 0x34,
+    40: 0x0E, 41: 0x33, 42: 0x31, 43: 0x36, 44: 0x38, 45: 0x11, 46: 0x10, 47: 0x37,
+    48: 0x2B, 49: 0x2C, 50: 0x35, 51: 0x2A, 53: 0x29,
+    56: MOD_LSHIFT, 57: CAPS_LOCK, 58: MOD_LALT, 59: MOD_LCTRL,
+    60: MOD_RSHIFT, 61: MOD_RALT, 62: MOD_RCTRL,
+    65: 0x63, 67: 0x55, 69: 0x57, 75: 0x54, 76: 0x58, 78: 0x56, 81: 0x67,
+    82: 0x62, 83: 0x59, 84: 0x5A, 85: 0x5B, 86: 0x5C, 87: 0x5D, 88: 0x5E, 89: 0x5F,
+    91: 0x60, 92: 0x61,
+    96: 0x3E, 97: 0x3F, 98: 0x40, 99: 0x3C, 100: 0x41, 101: 0x42, 103: 0x44,
+    109: 0x43, 111: 0x45, 115: 0x4A, 116: 0x4B, 117: 0x4C, 118: 0x3D, 119: 0x4D,
+    120: 0x3B, 121: 0x4E, 122: 0x3A, 123: 0x50, 124: 0x4F, 125: 0x51, 126: 0x52,
+}
+
+SCAN_TO_HID = {
+    0x01: 0x29, 0x02: 0x1E, 0x03: 0x1F, 0x04: 0x20, 0x05: 0x21, 0x06: 0x22,
+    0x07: 0x23, 0x08: 0x24, 0x09: 0x25, 0x0A: 0x26, 0x0B: 0x27, 0x0C: 0x2D,
+    0x0D: 0x2E, 0x0E: 0x2A, 0x0F: 0x2B, 0x10: 0x14, 0x11: 0x1A, 0x12: 0x08,
+    0x13: 0x15, 0x14: 0x17, 0x15: 0x1C, 0x16: 0x18, 0x17: 0x0C, 0x18: 0x12,
+    0x19: 0x13, 0x1A: 0x2F, 0x1B: 0x30, 0x1C: 0x28, 0x1E: 0x04, 0x1F: 0x16,
+    0x20: 0x07, 0x21: 0x09, 0x22: 0x0A, 0x23: 0x0B, 0x24: 0x0D, 0x25: 0x0E,
+    0x26: 0x0F, 0x27: 0x33, 0x28: 0x34, 0x29: 0x35, 0x2B: 0x31, 0x2C: 0x1D,
+    0x2D: 0x1B, 0x2E: 0x06, 0x2F: 0x19, 0x30: 0x05, 0x31: 0x11, 0x32: 0x10,
+    0x33: 0x36, 0x34: 0x37, 0x35: 0x38, 0x39: 0x2C, 0x56: 0x64,
+}
+
+
+def _printable(text: str) -> str:
+    return text if len(text) == 1 and text.isprintable() else ""
+
+
+def mac_char_table() -> CharTable:
+    """Characters of every physical key in the current macOS layout."""
+    carbon = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/Carbon.framework/Carbon")
+    core = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    carbon.TISCopyCurrentKeyboardLayoutInputSource.restype = ctypes.c_void_p
+    carbon.TISCopyCurrentASCIICapableKeyboardLayoutInputSource.restype = ctypes.c_void_p
+    carbon.TISGetInputSourceProperty.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    carbon.TISGetInputSourceProperty.restype = ctypes.c_void_p
+    carbon.LMGetKbdType.restype = ctypes.c_uint8
+    core.CFDataGetBytePtr.argtypes = [ctypes.c_void_p]
+    core.CFDataGetBytePtr.restype = ctypes.c_void_p
+    core.CFRelease.argtypes = [ctypes.c_void_p]
+    carbon.UCKeyTranslate.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint32, ctypes.c_uint32,
+        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_uint16),
+    ]
+    layout_key = ctypes.c_void_p.in_dll(carbon, "kTISPropertyUnicodeKeyLayoutData")
+    source = carbon.TISCopyCurrentKeyboardLayoutInputSource()
+    data = carbon.TISGetInputSourceProperty(source, layout_key) if source else None
+    if not data:
+        if source:
+            core.CFRelease(source)
+        source = carbon.TISCopyCurrentASCIICapableKeyboardLayoutInputSource()
+        data = carbon.TISGetInputSourceProperty(source, layout_key)
+    if not data:
+        raise RuntimeError(tr("macOS did not give the keyboard layout."))
+    layout = core.CFDataGetBytePtr(data)
+    keyboard_type = carbon.LMGetKbdType()
+    table: CharTable = {}
+    try:
+        for vk, usage in MAC_VK_TO_HID.items():
+            chars = {}
+            for shift in (False, True):
+                for option in (False, True):
+                    # Carbon modifier bits >> 8: Shift 0x02, Option 0x08.
+                    state = (0x02 if shift else 0) | (0x08 if option else 0)
+                    dead = ctypes.c_uint32(0)
+                    length = ctypes.c_ulong(0)
+                    buffer = (ctypes.c_uint16 * 4)()
+                    status = carbon.UCKeyTranslate(layout, vk, 0, state, keyboard_type, 1,
+                                                   ctypes.byref(dead), 4, ctypes.byref(length), buffer)
+                    text = "" if status else "".join(chr(buffer[i]) for i in range(length.value))
+                    chars[(shift, option)] = _printable(text)
+            table[usage] = chars
+    finally:
+        core.CFRelease(source)
+    return table
+
+
+def _windows_user32():
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    user32.GetWindowThreadProcessId.restype = ctypes.c_uint
+    user32.GetKeyboardLayout.argtypes = [ctypes.c_uint]
+    user32.GetKeyboardLayout.restype = ctypes.c_void_p
+    user32.MapVirtualKeyExW.argtypes = [ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p]
+    user32.MapVirtualKeyExW.restype = ctypes.c_uint
+    user32.ToUnicodeEx.argtypes = [
+        ctypes.c_uint, ctypes.c_uint, ctypes.POINTER(ctypes.c_ubyte), ctypes.c_wchar_p,
+        ctypes.c_int, ctypes.c_uint, ctypes.c_void_p,
+    ]
+    user32.ToUnicodeEx.restype = ctypes.c_int
+    return user32
+
+
+def windows_keymap() -> tuple[dict[int, int], CharTable]:
+    """Windows virtual keys -> USB usages, and the characters of each key."""
+    user32 = _windows_user32()
+    window = user32.GetForegroundWindow()
+    thread = user32.GetWindowThreadProcessId(window, None) if window else 0
+    layout = user32.GetKeyboardLayout(thread)
+    keymap = {0xA2: MOD_LCTRL, 0xA0: MOD_LSHIFT, 0xA4: MOD_LALT,
+              0xA3: MOD_RCTRL, 0xA1: MOD_RSHIFT, 0xA5: MOD_RALT}
+    printable_vks = (list(range(0x30, 0x3A)) + list(range(0x41, 0x5B)) +
+                     [0x08, 0x09, 0x0D, 0x1B, 0x20, 0x14,
+                      0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xC0, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF, 0xE2])
+    table: CharTable = {}
+    for vk in printable_vks:
+        scan = user32.MapVirtualKeyExW(vk, 0, layout) & 0xFF
+        usage = SCAN_TO_HID.get(scan)
+        if usage is None:
+            continue
+        keymap[vk] = usage
+        chars = {}
+        for shift in (False, True):
+            for altgr in (False, True):
+                state = (ctypes.c_ubyte * 256)()
+                if shift:
+                    state[0x10] = state[0xA0] = 0x80
+                if altgr:
+                    state[0x11] = state[0x12] = state[0xA2] = state[0xA5] = 0x80
+                output = ctypes.create_unicode_buffer(8)
+                # Flag 4: leave the keyboard's dead-key state alone. A dead key
+                # returns -1 with its own character, which is what is wanted.
+                count = user32.ToUnicodeEx(vk, scan, state, output, len(output), 0x04, layout)
+                chars[(shift, altgr)] = _printable(output[0]) if count != 0 else ""
+        table[usage] = chars
+    keymap[0x14] = CAPS_LOCK
+    keymap.update({
+        0x24: 0x4A, 0x21: 0x4B, 0x2E: 0x4C, 0x23: 0x4D, 0x22: 0x4E,
+        0x27: 0x4F, 0x25: 0x50, 0x28: 0x51, 0x26: 0x52,
+        0x60: 0x62, 0x61: 0x59, 0x62: 0x5A, 0x63: 0x5B, 0x64: 0x5C, 0x65: 0x5D,
+        0x66: 0x5E, 0x67: 0x5F, 0x68: 0x60, 0x69: 0x61,
+        0x6A: 0x55, 0x6B: 0x57, 0x6D: 0x56, 0x6E: 0x63, 0x6F: 0x54,
+    })
+    for vk in range(0x70, 0x7C):
+        keymap[vk] = 0x3A + vk - 0x70
+    keypad = {0x62: "0", 0x59: "1", 0x5A: "2", 0x5B: "3", 0x5C: "4", 0x5D: "5", 0x5E: "6",
+              0x5F: "7", 0x60: "8", 0x61: "9", 0x55: "*", 0x57: "+", 0x56: "-", 0x63: ".", 0x54: "/"}
+    for usage, char in keypad.items():
+        table[usage] = {(s, a): char for s in (False, True) for a in (False, True)}
+    return keymap, table
+
+
+# --- keyboard: what each key sends ------------------------------------------------
+
+class Binding:
+    """USB usages to hold for one physical key. A translated binding carries
+    its own Shift; the host's modifiers then stay away from the Lynx."""
+
+    def __init__(self, usages: set[int], translated: bool, text: str):
+        self.usages = usages
+        self.translated = translated
+        self.text = text
+
+
+def bind_key(usage: int, chars: CharTable, shift: bool, altgr: bool, ctrl: bool,
+             digits_first: bool = True) -> Binding | None:
+    if usage in SPECIAL_USAGES or usage not in chars:
+        return Binding({usage}, False, tr("key 0x{usage:02x}", usage=usage))
+    table = chars[usage]
+    base = table.get((False, False), "")
+    if not altgr and len(base) == 1 and "a" <= base.lower() <= "z":
+        # A Lynx letter: no Shift is the capital, Shift the small letter.
+        letter = 0x04 + ord(base.lower()) - ord("a")
+        if ctrl:
+            return Binding({letter}, False, f"Ctrl+{base.upper()}")
+        return Binding({letter, MOD_LSHIFT} if shift else {letter}, True,
+                       base.lower() if shift else base.upper())
+    if altgr:
+        char = table.get((shift, True), "")
+    else:
+        plain, shifted = base, table.get((True, False), "")
+        if digits_first and usage in NUMBER_ROW and shifted.isdigit() and not plain.isdigit():
+            plain, shifted = shifted, plain         # the digit without Shift, as on the Lynx
+        char, other = (shifted, plain) if shift else (plain, shifted)
+        if char not in LYNX_SIGNS and char != " ":
+            # A character the Lynx lacks (é, è, ç, à, ù, §, £, ¨...) gives the
+            # key's other one: é/2 always types 2, ù/% types %.
+            char = other
+    if char == " ":
+        return Binding({0x2C}, False, tr("space"))
+    if char not in LYNX_SIGNS:
+        return None
+    us_usage, us_shift = US_KEYS[char]
+    return Binding({us_usage, MOD_LSHIFT} if us_shift else {us_usage}, True, char)
+
+
+class KeyboardEngine:
+    """Physical key events -> Lynx key events, NanoQL Link's way: a modifier
+    reaches the Lynx 12 ms before its key, and a key stays down at least
+    85 ms (the ROM needs about 10 ms to see it)."""
+
+    MINIMUM_HOLD = 0.085
+
+    def __init__(self, link, chars: CharTable, digits_first: bool = True,
+                 option_file: Path | None = None):
+        self.link = link
+        self.chars = chars
+        self.digits_first = digits_first
+        # NanoLynx Assistant rewrites this file when an option changes: it is
+        # read again while the keyboard runs, so the change applies at once.
+        self.option_file = option_file
+        self.option_stamp = None
+        self.option_checked = float("-inf")
+        self.read_options()
+        self.modifiers: set[int] = set()
+        self.active: dict[int, tuple[Binding, float]] = {}
+        self.pending: dict[int, float] = {}
+        self.remote: set[int] = set()
+
+    def press(self, usage: int) -> None:
+        if usage in MODIFIERS:
+            self.modifiers.add(usage)
+        else:
+            self.pending.pop(usage, None)
+            if usage in self.active:
+                return                                  # auto-repeat
+            shift = bool(self.modifiers & {MOD_LSHIFT, MOD_RSHIFT})
+            altgr = MOD_RALT in self.modifiers or (
+                sys.platform == "darwin" and MOD_LALT in self.modifiers)
+            ctrl = bool(self.modifiers & {MOD_LCTRL, MOD_RCTRL}) and not (
+                os.name == "nt" and MOD_RALT in self.modifiers)
+            binding = bind_key(usage, self.chars, shift, altgr, ctrl, self.digits_first)
+            if binding is None:
+                return
+            self.active[usage] = (binding, time.monotonic())
+        self.reconcile()
+
+    def release(self, usage: int) -> None:
+        if usage in MODIFIERS:
+            self.modifiers.discard(usage)
+        elif usage in self.active:
+            deadline = self.active[usage][1] + self.MINIMUM_HOLD
+            if deadline > time.monotonic():
+                self.pending[usage] = deadline
+                return
+            del self.active[usage]
+        self.reconcile()
+
+    def tap(self, usage: int) -> None:
+        """A key whose release the host does not report (macOS Caps Lock)."""
+        self.active[usage] = (Binding({usage}, False, ""), time.monotonic())
+        self.pending[usage] = time.monotonic() + self.MINIMUM_HOLD
+        self.reconcile()
+
+    def read_options(self) -> None:
+        if self.option_file is None:
+            return
+        self.option_checked = time.monotonic()
+        try:
+            stamp = self.option_file.stat().st_mtime_ns
+            if stamp == self.option_stamp:
+                return
+            options = json.loads(self.option_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        self.option_stamp = stamp
+        digits_first = bool(options.get("digits_first", self.digits_first))
+        if digits_first != self.digits_first:
+            self.digits_first = digits_first
+            print(tr("Number row: digits without Shift.") if digits_first
+                  else tr("Number row: as on this computer."), flush=True)
+
+    def service(self) -> None:
+        if self.option_file is not None and time.monotonic() - self.option_checked > 0.2:
+            self.read_options()
+        now = time.monotonic()
+        due = [usage for usage, deadline in self.pending.items() if deadline <= now]
+        for usage in due:
+            del self.pending[usage]
+            self.active.pop(usage, None)
+        if due:
+            self.reconcile()
+
+    def reconcile(self) -> None:
+        desired: set[int] = set()
+        translated = False
+        for binding, _ in self.active.values():
+            desired |= binding.usages
+            translated |= binding.translated
+        if not translated:
+            desired |= self.modifiers
+        releases, presses = self.remote - desired, desired - self.remote
+        for usage in sorted(releases - MODIFIERS):
+            self.link.key_event(usage, False)
+        if releases - MODIFIERS and releases & MODIFIERS:
+            time.sleep(0.005)
+        for usage in sorted(releases & MODIFIERS):
+            self.link.key_event(usage, False)
+        # The Lynx must see Shift change before the key: the ROM reads them on
+        # different rows of the matrix.
+        if releases & MODIFIERS and presses - MODIFIERS:
+            time.sleep(0.012)
+        for usage in sorted(presses & MODIFIERS):
+            self.link.key_event(usage, True)
+        if presses & MODIFIERS and presses - MODIFIERS:
+            time.sleep(0.012)
+        for usage in sorted(presses - MODIFIERS):
+            self.link.key_event(usage, True)
+        self.remote = desired
+
+    def release_all(self) -> None:
+        self.active.clear()
+        self.pending.clear()
+        self.modifiers.clear()
+        for usage in sorted(self.remote):
+            self.link.key_event(usage, False)
+        self.remote = set()
+
+
+def stop_requested(stop_file: Path | None) -> bool:
+    return stop_file is not None and stop_file.exists()
+
+
+def keyboard_banner() -> None:
+    print(tr("NanoLynx keyboard active: F6 stops, F12 opens the NanoLynx menu, F10 resets the Lynx."),
+          flush=True)
+
+
+def interactive_keyboard_mac(link: NanoLynxLink, digits_first: bool, stop_file: Path | None,
+                             option_file: Path | None = None) -> None:
+    try:
+        from pynput import keyboard
+    except ImportError:
+        install_python_packages("pynput")
+        from pynput import keyboard
+    try:
+        from Quartz import AXIsProcessTrusted
+        if not AXIsProcessTrusted():
+            raise RuntimeError(tr(
+                "macOS has not allowed keyboard monitoring. In System Settings > Privacy & Security, allow "
+                "Terminal (or {python}) under Input Monitoring and Accessibility, then start again.",
+                python=sys.executable))
+    except ImportError:
+        pass
+    engine = KeyboardEngine(link, mac_char_table(), digits_first, option_file)
+    events: queue.Queue[tuple[bool, int]] = queue.Queue()
+
+    def usage_of(key) -> int | None:
+        value = getattr(key, "value", key)
+        vk = getattr(value, "vk", None)
+        return MAC_VK_TO_HID.get(vk) if isinstance(vk, int) else None
+
+    def on_press(key):
+        usage = usage_of(key)
+        if usage == F6:
+            events.put((True, -1))
+            return False
+        if usage is not None:
+            events.put((True, usage))
+
+    def on_release(key):
+        usage = usage_of(key)
+        if usage is not None and usage != F6:
+            events.put((False, usage))
+
+    keyboard_banner()
+    # The Quartz event tap keeps the keys away from the other applications.
+    listener = keyboard.Listener(on_press=on_press, on_release=on_release, suppress=True)
+    listener.start()
+    try:
+        while listener.is_alive() or not events.empty():
+            if stop_requested(stop_file):
+                break
+            engine.service()
+            try:
+                pressed, usage = events.get(timeout=0.005)
+            except queue.Empty:
+                continue
+            if usage == -1:
+                break
+            if usage == CAPS_LOCK:
+                engine.tap(CAPS_LOCK)       # macOS reports the lock's state, not the key
+            elif pressed:
+                engine.press(usage)
+            else:
+                engine.release(usage)
+    finally:
+        listener.stop()
+        engine.release_all()
+
+
+def interactive_keyboard_windows(link: NanoLynxLink, digits_first: bool, stop_file: Path | None,
+                                 option_file: Path | None = None) -> None:
+    import msvcrt
+    keymap, chars = windows_keymap()
+    engine = KeyboardEngine(link, chars, digits_first, option_file)
+    get_state = ctypes.windll.user32.GetAsyncKeyState
+    down = {vk for vk in keymap if get_state(vk) & 0x8000}
+    keyboard_banner()
+    try:
+        while not stop_requested(stop_file):
+            if get_state(0x75) & 0x8000:            # F6
+                break
+            now_down = {vk for vk in keymap if get_state(vk) & 0x8000}
+            for vk in sorted(down - now_down, key=lambda v: keymap[v] in MODIFIERS):
+                engine.release(keymap[vk])
+            for vk in sorted(now_down - down, key=lambda v: keymap[v] not in MODIFIERS):
+                engine.press(keymap[vk])
+            down = now_down
+            engine.service()
+            while msvcrt.kbhit():
+                msvcrt.getwch()
+            time.sleep(0.002)
+    finally:
+        engine.release_all()
+
+
+def interactive_keyboard(link: NanoLynxLink, digits_first: bool, stop_file: Path | None,
+                         option_file: Path | None = None) -> None:
+    if os.name == "nt":
+        interactive_keyboard_windows(link, digits_first, stop_file, option_file)
+    elif sys.platform == "darwin":
+        interactive_keyboard_mac(link, digits_first, stop_file, option_file)
+    else:
+        raise RuntimeError(tr("The remote keyboard supports macOS and Windows."))
+
+
+def host_char_table() -> CharTable:
+    if os.name == "nt":
+        return windows_keymap()[1]
+    if sys.platform == "darwin":
+        return mac_char_table()
+    raise RuntimeError(tr("The keyboard layout can be read on macOS and Windows."))
+
+
+def print_keymap(digits_first: bool) -> None:
+    chars = host_char_table()
+    names = {usage: chars[usage][(False, False)] for usage in chars}
+    print(tr("key   alone  Shift  AltGr/Option  Shift+AltGr"))
+    for usage in sorted(set(chars) - MODIFIERS):
+        cells = []
+        for shift, altgr in ((False, False), (True, False), (False, True), (True, True)):
+            binding = bind_key(usage, chars, shift, altgr, False, digits_first)
+            cells.append("-" if binding is None else binding.text)
+        print(f"{names[usage] or hex(usage):5s} {cells[0]:6s} {cells[1]:6s} {cells[2]:13s} {cells[3]}")
+
+
+# --- command line -----------------------------------------------------------------
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="NanoLynx Link (NanoQL BL616 firmware)")
+    parser.add_argument("--port", help="serial port (found automatically)")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status", help="check the BL616 and its microSD")
+    keyboard = commands.add_parser("keyboard", help="this computer's keyboard on the Lynx")
+    keymap = commands.add_parser("keymap", help="what each key gives on the Lynx")
+    for sub in (keyboard, keymap):
+        sub.add_argument("--shifted-digits", action="store_true",
+                         help="the number row as on this computer (digits with Shift if AZERTY)")
+    keyboard.add_argument("--stop-file", type=Path, help="stop when this file appears")
+    keyboard.add_argument("--option-file", type=Path,
+                          help='JSON options read again while running: {"digits_first": true}')
+    sd_list = commands.add_parser("sd-list", help="list a folder of NanoQL/Drive1")
+    sd_list.add_argument("path", nargs="?", default="")
+    sd_list.add_argument("--json", action="store_true")
+    sd_list.add_argument("--create", action="store_true", help="create the folder if missing")
+    sd_put = commands.add_parser("sd-put", help="copy a file into NanoQL/Drive1")
+    sd_put.add_argument("source", type=Path)
+    sd_put.add_argument("destination")
+    sd_delete = commands.add_parser("sd-delete", help="delete a file of NanoQL/Drive1")
+    sd_delete.add_argument("path")
+    sd_mkdir = commands.add_parser("sd-mkdir", help="create a folder in NanoQL/Drive1")
+    sd_mkdir.add_argument("path")
+    fpga = commands.add_parser("fpga", help="load a bitstream into the FPGA (until power off)")
+    fpga.add_argument("bitstream", type=Path)
+    flash = commands.add_parser("fpga-flash", help="write a bitstream to the FPGA Flash")
+    flash.add_argument("bitstream", type=Path)
+    flash.add_argument("--yes", action="store_true", help="no confirmation question")
+    args = parser.parse_args()
+
+    if args.command == "keymap":
+        print_keymap(not args.shifted_digits)
+        return 0
+    if args.command == "fpga-flash" and not args.yes:
+        if input(tr("Replace the bitstream in the FPGA Flash? [y/N] ")).strip().lower() not in ("y", "o", "yes", "oui"):
+            return 1
+    bitstream = None
+    if args.command in ("fpga", "fpga-flash"):
+        bitstream = load_gowin_bitstream(args.bitstream)
+
+    link = NanoLynxLink(find_port(args.port))
+    try:
+        if args.command == "status":
+            build = link.filesystem_info()
+            print(tr("NanoQL Link on {port}: the BL616 firmware answers (build {build}).", port=link.port, build=build))
+            entries = link.filesystem_list("")
+            print(tr("microSD NanoQL/Drive1: {count} entries.", count=len(entries)))
+        elif args.command == "keyboard":
+            interactive_keyboard(link, not args.shifted_digits, args.stop_file, args.option_file)
+            print(tr("NanoLynx keyboard stopped."), flush=True)
+        elif args.command == "sd-list":
+            if args.create and args.path:
+                parent, _, name = args.path.replace("\\", "/").strip("/").rpartition("/")
+                if not any(n.lower() == name.lower() and d for n, _, d in link.filesystem_list(parent)):
+                    link.filesystem_mkdir(args.path)
+            entries = link.filesystem_list(args.path)
+            if args.json:
+                print(json.dumps([{"name": n, "size": s, "dir": d} for n, s, d in entries]))
+            else:
+                for name, size, is_dir in sorted(entries, key=lambda e: (not e[2], e[0].lower())):
+                    print(f"{'<DIR>' if is_dir else size:>10}  {name}")
+        elif args.command == "sd-put":
+            parts = args.destination.replace("\\", "/").strip("/").split("/")
+            for depth in range(1, len(parts)):
+                folder = "/".join(parts[:depth])
+                if not any(n.lower() == parts[depth - 1].lower() and d
+                           for n, _, d in link.filesystem_list("/".join(parts[:depth - 1]))):
+                    link.filesystem_mkdir(folder)
+            link.filesystem_put(args.source, args.destination)
+        elif args.command == "sd-delete":
+            link.filesystem_delete(args.path)
+            print(tr("Deleted NanoQL/Drive1/{path}.", path=args.path))
+        elif args.command == "sd-mkdir":
+            link.filesystem_mkdir(args.path)
+        elif args.command == "fpga":
+            data, checksum = bitstream
+            if checksum is None:
+                raise ValueError(tr("Loading into the FPGA needs the .fs file (its Gowin checksum)."))
+            print(tr("Sending {size} bytes to the FPGA...", size=len(data)), flush=True)
+            link.program_fpga(data, checksum)
+            print(tr("FPGA loaded: NanoLynx is starting (until power off)."))
+        elif args.command == "fpga-flash":
+            data, _ = bitstream
+            print(tr("Writing the FPGA Flash: do not unplug the board."), flush=True)
+            started = time.monotonic()
+            link.program_fpga_flash(data)
+            print(tr("FPGA Flash written and verified in {seconds:.0f} s. The board restarts; the serial port "
+                     "disappearing is normal.", seconds=time.monotonic() - started))
+    finally:
+        link.close()
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+    except (OSError, RuntimeError, TimeoutError, ValueError) as error:
+        print(tr("Error: {error}", error=error), file=sys.stderr)
+        raise SystemExit(1)

@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<config name="NanoLynx" version="1">
+  <actions>
+    <action name="init">
+      <load file="nanolynx.ini"/>
+      <set id="R" value="1"/>
+    </action>
+    <action name="ready">
+      <set id="R" value="0"/>
+    </action>
+    <action name="save">
+      <save file="nanolynx.ini"/>
+    </action>
+    <action name="reset">
+      <set id="R" value="1"/>
+      <delay ms="20"/>
+      <set id="R" value="0"/>
+      <hide/>
+    </action>
+    <action name="save_reset">
+      <save file="nanolynx.ini"/>
+      <set id="R" value="1"/>
+      <delay ms="20"/>
+      <set id="R" value="0"/>
+      <hide/>
+    </action>
+    <action name="rewind">
+      <set id="W" value="1"/>
+      <delay ms="20"/>
+      <set id="W" value="0"/>
+      <hide/>
+    </action>
+  </actions>
+  <menu label="NanoLynx v0.1">
+    <list label="Execution:" id="P" default="0">
+      <listentry label="Running" value="0"/>
+      <listentry label="Paused" value="1"/>
+    </list>
+    <fileselector label="Tape:" ext="tap;wav" index="1"/>
+    <button label="Rewind tape" action="rewind"/>
+    <fileselector label="Disk:" ext="ldf" index="2"/>
+    <menu label="Machine">
+      <fileselector label="ROM:" ext="rom;bin" index="0" default="lynx_boot.rom" action="save_reset"/>
+      <list label="Model:" id="M" default="0" action="save_reset">
+        <listentry label="Lynx 48K" value="0"/>
+        <listentry label="Lynx 96K" value="1"/>
+        <listentry label="96K Scorpion" value="2"/>
+      </list>
+      <list label="CAS blanking:" id="B" default="1" action="save_reset">
+        <listentry label="On" value="0"/>
+        <listentry label="Off" value="1"/>
+      </list>
+      <list label="Tape speed:" id="T" default="0" action="save">
+        <listentry label="4x" value="0"/>
+        <listentry label="Normal" value="1"/>
+      </list>
+      <button label="Reset Lynx" action="reset"/>
+    </menu>
+    <menu label="Display">
+      <list label="HDMI:" id="V" default="0" action="save">
+        <listentry label="720p 50 Hz" value="0"/>
+        <listentry label="720p 60 Hz" value="1"/>
+        <listentry label="720p 50 Hz std" value="2"/>
+      </list>
+      <list label="Aspect:" id="G" default="0" action="save">
+        <listentry label="Original" value="0"/>
+        <listentry label="Wide" value="1"/>
+      </list>
+      <list label="Tape info:" id="I" default="1" action="save">
+        <listentry label="Off" value="0"/>
+        <listentry label="On" value="1"/>
+      </list>
+      <list label="Debug:" id="D" default="0">
+        <listentry label="Off" value="0"/>
+        <listentry label="On" value="1"/>
+      </list>
+    </menu>
+    <menu label="Input">
+      <list label="USB keyboard:" id="K" default="0" action="save">
+        <listentry label="QWERTY" value="0"/>
+        <listentry label="AZERTY" value="1"/>
+      </list>
+      <list label="Swap joysticks:" id="J" default="0" action="save">
+        <listentry label="No" value="0"/>
+        <listentry label="Yes" value="1"/>
+      </list>
+    </menu>
+    <menu label="Audio">
+      <list label="Tape audio:" id="A" default="0" action="save">
+        <listentry label="Off" value="0"/>
+        <listentry label="On" value="1"/>
+      </list>
+    </menu>
+  </menu>
+</config>

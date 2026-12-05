@@ -1,0 +1,607 @@
+// End-to-end simulation of the NanoLynx machine path:
+//   fake microSD (boot.rom) -> lynx_rom_loader -> lynx_sdram -> SDRAM model
+//   -> lynx_machine (Z80 with WAIT states, 6845, video) -> PPM frames
+// Run with sim/run_boot.sh. Plusargs: +model=0|1|2 +turbo=0|1 +frames=N
+// +keys=<text typed after frame 60>, +usb=<text typed on an AZERTY USB keyboard>.
+`timescale 1ns/1fs
+module tb_lynx_boot;
+
+    reg clk = 1'b0;
+    // both clocks come from the board's 27 MHz crystal: keep their exact ratio (74.25 / 48)
+    always #10.416666667 clk = ~clk;             // 48 MHz
+
+    integer model_arg, turbo_arg, frames_arg;
+    reg [8*16-1:0] tag = "boot";
+    reg [1:0] model = 2'd0;
+    reg turbo = 1'b0;
+    initial begin
+        if (!$value$plusargs("model=%d", model_arg)) model_arg = 0;
+        if (!$value$plusargs("turbo=%d", turbo_arg)) turbo_arg = 0;
+        if (!$value$plusargs("frames=%d", frames_arg)) frames_arg = 120;
+        if (!$value$plusargs("tag=%s", tag)) tag = "boot";
+        model = model_arg[1:0];
+        turbo = turbo_arg[0];
+    end
+
+    reg [7:0] sys_reset_count = 8'hff;
+    always @(posedge clk) if (sys_reset_count != 0) sys_reset_count <= sys_reset_count - 1'd1;
+    wire sys_reset = sys_reset_count != 0;
+
+    //--- fake FPGA Companion microSD (slot 0 only) -------------------------------------------
+    reg  [7:0]  rom_file [0:65535];
+    integer     rom_fd, rom_size;
+    initial begin
+        rom_fd = $fopen("../Lynx48_MiSTer/roms/boot.rom", "rb");
+        if (rom_fd == 0) begin $display("boot.rom not found"); $finish; end
+        rom_size = $fread(rom_file, rom_fd);
+        $fclose(rom_fd);
+        $display("boot.rom: %0d bytes", rom_size);
+    end
+
+    wire        sd_read_start;
+    wire [31:0] sd_sector;
+    reg         sd_busy = 1'b0, sd_done = 1'b0, sd_byte_valid = 1'b0;
+    reg  [8:0]  sd_byte_addr = 9'd0;
+    reg  [7:0]  sd_byte = 8'd0;
+    reg  [9:0]  sd_count = 10'd0;
+    reg  [5:0]  sd_delay = 6'd0;
+    reg         mounted = 1'b0, mount_pulse = 1'b0;
+    reg  [15:0] mount_wait = 16'd2000;
+
+    always @(posedge clk) begin
+        sd_done <= 1'b0;
+        sd_byte_valid <= 1'b0;
+        mount_pulse <= 1'b0;
+        if (mount_wait != 0) mount_wait <= mount_wait - 1'd1;
+        else if (!mounted) begin mounted <= 1'b1; mount_pulse <= 1'b1; end
+
+        if (!sd_busy) begin
+            if (sd_read_start) begin
+                if (sd_delay == 6'd40) begin sd_busy <= 1'b1; sd_count <= 0; sd_delay <= 0; end
+                else sd_delay <= sd_delay + 1'd1;
+            end
+        end else begin
+            sd_count <= sd_count + 1'd1;
+            if (sd_count[0] && sd_count < 10'd1023 + 1) begin
+                sd_byte_valid <= 1'b1;
+                sd_byte_addr <= sd_count[9:1];
+                sd_byte <= rom_file[{sd_sector[6:0], sd_count[9:1]}];
+            end
+            if (sd_count == 10'd1023) begin sd_busy <= 1'b0; sd_done <= 1'b1; end
+        end
+    end
+
+    //--- SDRAM -------------------------------------------------------------------------------
+    wire        sdram_clk, sdram_cke, sdram_cs_n, sdram_cas_n, sdram_ras_n, sdram_wen_n;
+    wire [31:0] sdram_dq;
+    wire [10:0] sdram_addr;
+    wire [1:0]  sdram_ba;
+    wire [3:0]  sdram_dqm;
+    wire        sdram_ready;
+
+    sdram_model chip (
+        .sd_clk(sdram_clk), .sd_cke(sdram_cke), .sd_cs_n(sdram_cs_n), .sd_ras_n(sdram_ras_n),
+        .sd_cas_n(sdram_cas_n), .sd_we_n(sdram_wen_n), .sd_addr(sdram_addr), .sd_ba(sdram_ba),
+        .sd_dqm(sdram_dqm), .sd_dq(sdram_dq)
+    );
+
+    wire        mem_rom_rd, mem_ram_rd, mem_ram_wr, mem_wait_n;
+    wire [15:0] mem_rom_addr, mem_ram_addr;
+    wire [7:0]  mem_wdata, mem_q;
+    wire        ld_req, ld_we, ld_ready, ld_valid, ld_done;
+    wire [21:0] ld_addr;
+    wire [1:0]  ld_ds;
+    wire [15:0] ld_wdata, ld_data;
+
+    lynx_sdram sdram (
+        .clk(clk), .reset(sys_reset),
+        .cpu_rd(mem_rom_rd || mem_ram_rd),
+        .cpu_rd_addr(mem_rom_rd ? {7'd0, mem_rom_addr} : {7'd1, mem_ram_addr}),
+        .cpu_wr(mem_ram_wr), .cpu_wr_addr({7'd1, mem_ram_addr}), .cpu_wdata(mem_wdata),
+        .cpu_q(mem_q), .cpu_wait_n(mem_wait_n),
+        .sys_req(ld_req), .sys_we(ld_we), .sys_addr(ld_addr), .sys_ds(ld_ds), .sys_wdata(ld_wdata),
+        .sys_ready(ld_ready), .sys_data_valid(ld_valid), .sys_data(ld_data), .sys_write_done(ld_done),
+        .sdram_clk(sdram_clk), .sdram_cke(sdram_cke), .sdram_cs_n(sdram_cs_n),
+        .sdram_cas_n(sdram_cas_n), .sdram_ras_n(sdram_ras_n), .sdram_wen_n(sdram_wen_n),
+        .sdram_dq(sdram_dq), .sdram_addr(sdram_addr), .sdram_ba(sdram_ba), .sdram_dqm(sdram_dqm),
+        .init_done(sdram_ready)
+    );
+
+    wire rom_loading, rom_loaded, rom_failed, rom_missing;
+    wire [7:0] rom_progress;
+
+    lynx_rom_loader loader (
+        .clk(clk), .reset(sys_reset), .enable(sdram_ready),
+        .image_mounted(mount_pulse), .image_size(rom_size),
+        .sd_read_start(sd_read_start), .sd_sector(sd_sector), .sd_busy(sd_busy), .sd_done(sd_done),
+        .sd_byte_valid(sd_byte_valid), .sd_byte_addr(sd_byte_addr), .sd_byte(sd_byte),
+        .mem_req(ld_req), .mem_we(ld_we), .mem_addr(ld_addr), .mem_ds(ld_ds), .mem_wdata(ld_wdata),
+        .mem_ready(ld_ready), .mem_data_valid(ld_valid), .mem_data(ld_data), .mem_write_done(ld_done),
+        .loading(rom_loading), .loaded(rom_loaded), .failed(rom_failed), .missing(rom_missing),
+        .sector_progress(rom_progress)
+    );
+
+    //--- keyboard: text typed from +keys= after frame 60 ----------------------------------------
+    reg  [7:0] key [0:9];
+    wire [3:0] row;
+    reg        usb_mode = 1'b0;             // +usb= (below)
+    wire [7:0] hid_col;
+    wire       hid_esc;
+    wire [7:0] col = usb_mode ? hid_col : (row <= 9) ? key[row] : 8'hff;
+    integer k;
+    integer allkeys_arg;
+    initial begin
+        // +allkeys=1: every key held, as the matrix came up on hardware when
+        // GowinSynthesis had made a RAM of it (regression check)
+        if (!$value$plusargs("allkeys=%d", allkeys_arg)) allkeys_arg = 0;
+        for (k = 0; k < 10; k = k + 1) key[k] = allkeys_arg ? 8'h00 : 8'hff;
+    end
+
+    // { valid, row, bit } of an unshifted Lynx key (lynx_companion_hid's table)
+    function [7:0] key_pos(input [7:0] c);
+        case (c)
+            "1": key_pos = {1'b1,4'd0,3'd0}; "3": key_pos = {1'b1,4'd1,3'd0}; "4": key_pos = {1'b1,4'd1,3'd1};
+            "E": key_pos = {1'b1,4'd1,3'd2}; "X": key_pos = {1'b1,4'd1,3'd3}; "D": key_pos = {1'b1,4'd1,3'd4};
+            "C": key_pos = {1'b1,4'd1,3'd5}; "2": key_pos = {1'b1,4'd2,3'd0}; "Q": key_pos = {1'b1,4'd2,3'd1};
+            "W": key_pos = {1'b1,4'd2,3'd2}; "Z": key_pos = {1'b1,4'd2,3'd3}; "S": key_pos = {1'b1,4'd2,3'd4};
+            "A": key_pos = {1'b1,4'd2,3'd5}; "5": key_pos = {1'b1,4'd3,3'd0}; "R": key_pos = {1'b1,4'd3,3'd1};
+            "T": key_pos = {1'b1,4'd3,3'd2}; "V": key_pos = {1'b1,4'd3,3'd3}; "G": key_pos = {1'b1,4'd3,3'd4};
+            "F": key_pos = {1'b1,4'd3,3'd5}; "6": key_pos = {1'b1,4'd4,3'd0}; "Y": key_pos = {1'b1,4'd4,3'd1};
+            "H": key_pos = {1'b1,4'd4,3'd2}; " ": key_pos = {1'b1,4'd4,3'd3}; "N": key_pos = {1'b1,4'd4,3'd4};
+            "B": key_pos = {1'b1,4'd4,3'd5}; "7": key_pos = {1'b1,4'd5,3'd0}; "8": key_pos = {1'b1,4'd5,3'd1};
+            "U": key_pos = {1'b1,4'd5,3'd2}; "M": key_pos = {1'b1,4'd5,3'd3}; "J": key_pos = {1'b1,4'd5,3'd5};
+            "9": key_pos = {1'b1,4'd6,3'd0}; "I": key_pos = {1'b1,4'd6,3'd1}; "O": key_pos = {1'b1,4'd6,3'd2};
+            ",": key_pos = {1'b1,4'd6,3'd3}; "K": key_pos = {1'b1,4'd6,3'd5}; "0": key_pos = {1'b1,4'd7,3'd0};
+            "P": key_pos = {1'b1,4'd7,3'd1}; "L": key_pos = {1'b1,4'd7,3'd2}; ".": key_pos = {1'b1,4'd7,3'd3};
+            ";": key_pos = {1'b1,4'd7,3'd5}; "-": key_pos = {1'b1,4'd8,3'd0}; "/": key_pos = {1'b1,4'd8,3'd3};
+            "~": key_pos = {1'b1,4'd9,3'd3};                                   // ~ = RETURN
+            ":": key_pos = {1'b1,4'd8,3'd5};
+            "Y": key_pos = {1'b1,4'd4,3'd1};
+            default: key_pos = 8'h00;
+        endcase
+    endfunction
+
+    // typing: each key held +holdms (60 ms), then released for +gapms (60 ms)
+    integer holdms_arg, gapms_arg;
+    reg typing = 1'b0;
+    integer key_clocks = 0;
+    initial begin
+        if (!$value$plusargs("holdms=%d", holdms_arg)) holdms_arg = 60;
+        if (!$value$plusargs("gapms=%d", gapms_arg)) gapms_arg = 60;
+    end
+    // ` waits one second; " is Shift+2 on the Lynx
+    reg [7:0] cur_char, cur_pos;
+    always @(posedge clk) if (typing && key_index < key_len) begin
+        cur_char = keys[(key_len-1-key_index)*8 +: 8];
+        cur_pos  = key_pos(cur_char == "\"" ? "2" : cur_char);
+        key_clocks = key_clocks + 1;
+        if (key_clocks == 1 && cur_char != "`" && cur_pos != 0) begin
+            key[cur_pos >> 3 & 4'hf][cur_pos & 3'h7] <= 1'b0;
+            if (cur_char == "\"") key[0][7] <= 1'b0;
+        end
+        if (key_clocks == holdms_arg * 48000)
+            for (k = 0; k < 10; k = k + 1) key[k] <= 8'hff;
+        if (key_clocks == (cur_char == "`" ? 1000 : holdms_arg + gapms_arg) * 48000) begin
+            key_clocks = 0; key_index = key_index + 1;
+        end
+    end
+
+    //--- +usb=<text>: the same text typed on an AZERTY USB keyboard, through lynx_companion_hid
+    //    (Shift / AltGr as a French keyboard needs them; ~ = RETURN, | = 1 s wait).
+    //    +usbfast=1: every event of a key within 1 ms (the BL616 delivering them together);
+    //    otherwise Shift 30 ms before the key, key held +holdms, then +gapms.
+    //    +link=<text>: typed as NanoQL Link sends it (US QWERTY key + Shift, command 5,
+    //    Shift 12 ms before the key).
+    reg  [8*256-1:0] usb_text = 0;
+    integer    usb_len = 0, usb_fast = 0, ui;
+    reg        hid_strobe = 1'b0, hid_start = 1'b0;
+    reg  [7:0] hid_din = 8'd0;
+    lynx_companion_hid usb_hid (
+        .clk(clk), .reset(sys_reset), .data_strobe(hid_strobe), .data_start(hid_start), .data_in(hid_din),
+        .data_out(), .azerty(1'b1), .row(row), .col(hid_col), .esc(hid_esc), .reset_key(),
+        .joystick0(), .joystick1(), .key_event()
+    );
+    integer    link_mode = 0;
+    task hid_event(input [7:0] code);
+        begin
+            @(posedge clk); hid_din <= link_mode ? 8'd5 : 8'd1; hid_start <= 1'b1; hid_strobe <= 1'b1;
+            @(posedge clk); hid_start <= 1'b0; hid_strobe <= 1'b0;
+            repeat (8) @(posedge clk); hid_din <= code; hid_strobe <= 1'b1;
+            @(posedge clk); hid_strobe <= 1'b0;
+            repeat (8) @(posedge clk);
+        end
+    endtask
+    task wait_ms(input integer n);
+        repeat (n * 48000) @(posedge clk);
+    endtask
+    // AZERTY: { modifier usage (0 none, 69 Shift, 6e AltGr), key usage }
+    function [15:0] azerty_key(input [7:0] c);
+        begin
+            azerty_key = 16'h0000;
+            if (c >= "A" && c <= "Z") begin
+                case (c)
+                    "A": azerty_key = 16'h0014; "Z": azerty_key = 16'h001a; "Q": azerty_key = 16'h0004;
+                    "W": azerty_key = 16'h001d; "M": azerty_key = 16'h0033;
+                    default: azerty_key = {8'h00, 8'h04 + (c - 8'd65)};
+                endcase
+            end else if (c >= "1" && c <= "9") azerty_key = {8'h00, 8'h1e + (c - 8'd49)};
+            else case (c)
+                "0": azerty_key = 16'h0027; " ": azerty_key = 16'h002c; "~": azerty_key = 16'h0028;
+                "&": azerty_key = 16'h691e; "\"": azerty_key = 16'h6920; "'": azerty_key = 16'h6921;
+                "(": azerty_key = 16'h6922; "-": azerty_key = 16'h6923; "_": azerty_key = 16'h6925;
+                ")": azerty_key = 16'h002d; "=": azerty_key = 16'h002e; "+": azerty_key = 16'h692e;
+                "$": azerty_key = 16'h0030; "*": azerty_key = 16'h0031; "%": azerty_key = 16'h6934;
+                ",": azerty_key = 16'h0010; "?": azerty_key = 16'h6910; ";": azerty_key = 16'h0036;
+                ".": azerty_key = 16'h6936; ":": azerty_key = 16'h0037; "/": azerty_key = 16'h6937;
+                "!": azerty_key = 16'h0038; "<": azerty_key = 16'h0064; ">": azerty_key = 16'h6964;
+                "@": azerty_key = 16'h6e27; "[": azerty_key = 16'h6e22; "]": azerty_key = 16'h6e2d;
+                "#": azerty_key = 16'h6e20; "^": azerty_key = 16'h6e26;
+                default: azerty_key = 16'h0000;
+            endcase
+        end
+    endfunction
+    // NanoQL Link ("uk" profile): the character as a US QWERTY key and Shift
+    function [15:0] link_key(input [7:0] c);
+        begin
+            link_key = 16'h0000;
+            if (c >= "A" && c <= "Z") link_key = {8'h00, 8'h04 + (c - 8'd65)};
+            else if (c >= "1" && c <= "9") link_key = {8'h00, 8'h1e + (c - 8'd49)};
+            else case (c)
+                "0": link_key = 16'h0027; " ": link_key = 16'h002c; "~": link_key = 16'h0028;
+                "!": link_key = 16'h691e; "@": link_key = 16'h691f; "#": link_key = 16'h6920;
+                "$": link_key = 16'h6921; "%": link_key = 16'h6922; "^": link_key = 16'h6923;
+                "&": link_key = 16'h6924; "*": link_key = 16'h6925; "(": link_key = 16'h6926;
+                ")": link_key = 16'h6927; "-": link_key = 16'h002d; "_": link_key = 16'h692d;
+                "=": link_key = 16'h002e; "+": link_key = 16'h692e; "[": link_key = 16'h002f;
+                "]": link_key = 16'h0030; ";": link_key = 16'h0033; ":": link_key = 16'h6933;
+                "'": link_key = 16'h0034; "\"": link_key = 16'h6934; ",": link_key = 16'h0036;
+                "<": link_key = 16'h6936; ".": link_key = 16'h0037; ">": link_key = 16'h6937;
+                "/": link_key = 16'h0038; "?": link_key = 16'h6938;
+                default: link_key = 16'h0000;
+            endcase
+        end
+    endfunction
+    reg [15:0] uk;
+    reg [7:0]  uc;
+    initial begin
+        if (!$value$plusargs("usbfast=%d", usb_fast)) usb_fast = 0;
+        if ($value$plusargs("link=%s", usb_text)) link_mode = 1;
+        if (link_mode || $value$plusargs("usb=%s", usb_text)) begin
+            usb_mode = 1'b1;
+            while (usb_len < 256 && usb_text[usb_len*8 +: 8] != 0) usb_len = usb_len + 1;
+            wait (typing);
+            for (ui = 0; ui < usb_len; ui = ui + 1) begin
+                uc = usb_text[(usb_len-1-ui)*8 +: 8];
+                uk = link_mode ? link_key(uc) : azerty_key(uc);
+                if (uc == "|") wait_ms(1000);
+                else if (uk != 0) begin
+                    if (uk[15:8] != 0) begin hid_event(uk[15:8]); if (!usb_fast) wait_ms(link_mode ? 12 : 30); end
+                    hid_event(uk[7:0]);
+                    if (!usb_fast) wait_ms(holdms_arg);
+                    hid_event(uk[7:0] | 8'h80);
+                    if (uk[15:8] != 0) begin if (!usb_fast) wait_ms(5); hid_event(uk[15:8] | 8'h80); end
+                    wait_ms(gapms_arg);
+                end
+            end
+        end
+    end
+
+    reg [8*256-1:0] keys = 0;
+    integer key_len = 0, key_index = 0, key_frame = 0, key_start = 60;
+    initial begin
+        if (!$value$plusargs("keystart=%d", key_start)) key_start = 60;
+        if ($value$plusargs("keys=%s", keys)) begin
+            key_len = 0;
+            while (key_len < 256 && keys[key_len*8 +: 8] != 0) key_len = key_len + 1;
+        end
+    end
+
+    //--- floppy: lynx_disk_bridge + a fake Companion slot 2 (+disk=FILE.LDF or +blankdisk=200|800,
+    //    +diskout=FILE.LDF writes the image back at the end) ----------------------------------
+    reg  [7:0]  disk_img [0:819199];
+    reg  [63:0] disk_size = 64'd0;
+    reg         disk_mount = 1'b0;
+    integer     disk_fd, disk_blank, di;
+    reg [8*256-1:0] disk_in, disk_out;
+    initial begin
+        for (di = 0; di < 819200; di = di + 1) disk_img[di] = 8'h00;
+        if ($value$plusargs("disk=%s", disk_in)) begin
+            disk_fd = $fopen(disk_in, "rb");
+            disk_size = $fread(disk_img, disk_fd);
+            $fclose(disk_fd);
+            $display("disk %0s: %0d bytes", disk_in, disk_size);
+        end else if ($value$plusargs("blankdisk=%d", disk_blank)) begin
+            disk_size = disk_blank * 1024;
+            $display("blank disk: %0d bytes", disk_size);
+        end
+        if (!$value$plusargs("diskout=%s", disk_out)) disk_out = 0;
+    end
+
+    wire [31:0] wd_lba;
+    wire        wd_rd, wd_wr, wd_ack, fdc_busy;
+    wire [7:0]  dsk_din;
+    wire        dsk_rdp, dsk_wrp;
+    wire [31:0] dsk_sector;
+    reg         dsk_busy = 1'b0, dsk_done = 1'b0, dsk_valid = 1'b0, dsk_write = 1'b0;
+    reg  [8:0]  dsk_addr = 9'd0;
+    reg  [7:0]  dsk_byte = 8'd0;
+    integer     dsk_wait = 0, dsk_n = 0, dsk_reads = 0, dsk_writes = 0, disklog_arg;
+    initial if (!$value$plusargs("disklog=%d", disklog_arg)) disklog_arg = 0;
+    // WD1793 commands (+disklog=N): register 0 writes
+    always @(posedge clk) if (disklog_arg != 0 && lynx.pe04M && lynx.fdcW && lynx.fdcA == 2'd0)
+        $display("[f%0d] WD1793 command %02h (track reg %0d, sector reg %0d)", frame, lynx.fdcD,
+                 lynx.wd1793.wdreg_track, lynx.wd1793.wdreg_sector);
+
+    lynx_disk_bridge disk_bridge (
+        .clk(clk), .reset(sys_reset), .wd_lba(wd_lba), .wd_rd(wd_rd), .wd_wr(wd_wr), .wd_ack(wd_ack),
+        .read_pending(dsk_rdp), .write_pending(dsk_wrp), .sector(dsk_sector),
+        .xfer_busy(dsk_busy), .xfer_done(dsk_done)
+    );
+
+    // as sd_card / sd_rw: a Companion latency, then 512 bytes; a write takes
+    // sd_buff_din one clock after the address (WD1793 buffer read latency)
+    always @(posedge clk) begin
+        dsk_done <= 1'b0;
+        dsk_valid <= 1'b0;
+        if (rom_loaded && disk_size != 0 && !disk_mount && lynx_reset_count == 16'd1) disk_mount <= 1'b1;
+        else disk_mount <= 1'b0;
+        if (!dsk_busy) begin
+            if (dsk_rdp || dsk_wrp) begin
+                dsk_wait = dsk_wait + 1;
+                if (dsk_wait == 3000) begin
+                    dsk_wait = 0; dsk_busy <= 1'b1; dsk_n = 0; dsk_write <= dsk_wrp;
+                    if (dsk_wrp) dsk_writes = dsk_writes + 1; else dsk_reads = dsk_reads + 1;
+                    if (disklog_arg != 0 && (dsk_reads + dsk_writes) <= disklog_arg)
+                        $display("[f%0d] disk %s LBA %0d (track %0d)", frame, dsk_wrp ? "WRITE" : "read ", dsk_sector, dsk_sector / 10);
+                end
+            end
+        end else begin
+            dsk_n = dsk_n + 1;
+            if (!dsk_write) begin
+                if (dsk_n[0] && dsk_n < 1024) begin
+                    dsk_valid <= 1'b1;
+                    dsk_addr <= dsk_n[9:1];
+                    dsk_byte <= disk_img[dsk_sector * 512 + dsk_n[9:1]];
+                end
+            end else begin
+                if (dsk_n[1:0] == 2'd1) dsk_addr <= dsk_n[10:2];
+                if (dsk_n[1:0] == 2'd3) disk_img[dsk_sector * 512 + dsk_addr] = dsk_din;
+            end
+            if ((!dsk_write && dsk_n == 1030) || (dsk_write && dsk_n == 2052)) begin
+                dsk_busy <= 1'b0; dsk_done <= 1'b1; dsk_addr <= 9'd0;
+            end
+        end
+    end
+
+    task save_disk;
+        begin
+            if (disk_out != 0 && disk_size != 0) begin
+                disk_fd = $fopen(disk_out, "wb");
+                for (di = 0; di < disk_size; di = di + 1) $fwrite(disk_fd, "%c", disk_img[di]);
+                $fclose(disk_fd);
+                $display("disk written to %0s (%0d sector reads, %0d sector writes)", disk_out, dsk_reads, dsk_writes);
+            end
+        end
+    endtask
+
+    //--- tape: +tap=file.tap plays it through lynx_tap, +tapturbo=1 as Tape speed 4x ---------
+    reg  [7:0]  tap_img [0:1048575];
+    integer     tap_fd, tap_len = 0, tapturbo_arg;
+    reg  [8*256-1:0] tap_name;
+    initial begin
+        if (!$value$plusargs("tapturbo=%d", tapturbo_arg)) tapturbo_arg = 0;
+        if ($value$plusargs("tap=%s", tap_name)) begin
+            tap_fd = $fopen(tap_name, "rb");
+            if (tap_fd == 0) begin $display("tape not found"); $finish; end
+            tap_len = $fread(tap_img, tap_fd);
+            $fclose(tap_fd);
+            $display("tape: %0d bytes", tap_len);
+        end
+    end
+    wire [24:0] tap_addr, tap_pos;
+    wire        tap_req, tap_tape, tap_running, tap_eot;
+    reg         tap_ack = 1'b0, tap_rewind = 1'b1, tap_motor_d = 1'b0, tap_fast = 1'b0;
+    reg  [7:0]  tap_data = 8'd0;
+    always @(posedge clk) begin
+        tap_rewind <= sys_reset;
+        tap_ack <= tap_req && !tap_ack;            // as lynx_tape_sd: one clock after the request
+        if (tap_req && !tap_ack) tap_data <= tap_img[tap_addr[19:0]];
+        tap_motor_d <= motor;
+        if (motor && !tap_motor_d) tap_fast <= tapturbo_arg != 0;
+    end
+    wire tap_turbo = tap_fast && motor && tap_running;
+    lynx_tap lynx_tap (
+        .clock(clk), .rewind(tap_rewind), .cpu_ce(cpu_ce), .m128(1'b0), .play(motor), .speed(tape_speed),
+        .size(tap_len[24:0]), .rd_addr(tap_addr), .rd_req(tap_req), .rd_ack(tap_ack), .rd_data(tap_data),
+        .tape(tap_tape), .running(tap_running), .eot(tap_eot), .pos(tap_pos), .file_type(), .in_file(),
+        .speed_used()
+    );
+    reg tap_motor_log = 1'b0;
+    always @(posedge clk) if (motor != tap_motor_log) begin
+        tap_motor_log <= motor;
+        $display("[%0t] motor %s, tape at %0d / %0d", $time, motor ? "on" : "off", tap_pos, tap_len);
+    end
+
+    //--- the Lynx ----------------------------------------------------------------------------
+    // +rphase=N moves the reset release by N clocks against the free-running
+    // CPU clock-enable divider, as happens from one reset to the next on hardware
+    integer rphase_arg;
+    initial if (!$value$plusargs("rphase=%d", rphase_arg)) rphase_arg = 0;
+    reg [15:0] lynx_reset_count = 16'hffff;
+    always @(posedge clk)
+        if (!rom_loaded) lynx_reset_count <= 16'hffff - rphase_arg[15:0];
+        else if (lynx_reset_count != 0) lynx_reset_count <= lynx_reset_count - 1'd1;
+    wire lynx_reset = lynx_reset_count != 0;
+
+    wire ce_pix, hs, vs, hb, vb, motor, cpu_ce;
+    wire vid_de, vid_altg;
+    wire [13:0] vid_ma, vid_a2, vid_a3;
+    wire [19:0] vid_regs;
+    wire [1:0] vid_off;
+    wire [7:0] vid_q2, vid_q3;
+    wire [5:0] sound;
+    wire [2:0] tape_speed;
+
+    lynx_machine lynx (
+        .clock(clk), .reset(lynx_reset), .model(model), .casM(1'b1), .turbo(turbo || tap_turbo), .pause(1'b0),
+        .rom_rd(mem_rom_rd), .rom_addr(mem_rom_addr), .ram_rd(mem_ram_rd), .ram_wr(mem_ram_wr),
+        .ram_addr(mem_ram_addr), .ram_wdata(mem_wdata), .mem_q(mem_q), .wait_n(mem_wait_n),
+        .row(row), .col(col), .esc(usb_mode ? hid_esc : !key[0][6]), .joy0(8'hff), .joy1(8'hff),
+        .tape_in(tap_tape), .motor(motor), .cpu_ce(cpu_ce), .tape_speed(tape_speed),
+        .img_mounted(disk_mount), .img_size(disk_size), .sd_lba(wd_lba), .sd_rd(wd_rd), .sd_wr(wd_wr),
+        .sd_ack(wd_ack), .sd_buff_addr(dsk_addr), .sd_buff_dout(dsk_byte), .sd_buff_din(dsk_din),
+        .sd_buff_wr(dsk_valid), .fdc_busy(fdc_busy),
+        .sound(sound), .ce_pix(ce_pix), .HSync(hs), .VSync(vs), .HBlank(hb), .VBlank(vb),
+        .vid_de(vid_de), .vid_ma(vid_ma), .vid_regs(vid_regs), .vid_altg(vid_altg), .vid_off(vid_off),
+        .vid_clk(clk_hdmi), .vid_a2(vid_a2), .vid_q2(vid_q2), .vid_a3(vid_a3), .vid_q3(vid_q3)
+    );
+
+    //--- statistics --------------------------------------------------------------------------
+    integer wait_clocks = 0, cpu_reads = 0, ce_mismatch = 0;
+    reg rd_d = 1'b0;
+    always @(posedge clk) begin
+        rd_d <= mem_rom_rd || mem_ram_rd;
+        if (lynx.ne04M && !mem_wait_n) wait_clocks = wait_clocks + 1;   // T-states stretched
+        // the tape timebase must tick exactly when the T80 core advances
+        if (!lynx_reset && (lynx.cpu_ce != lynx.lynx48.cpu.Cpu.u.core_cen)) ce_mismatch = ce_mismatch + 1;
+        if ((mem_rom_rd || mem_ram_rd) && !rd_d) cpu_reads = cpu_reads + 1;
+        if (rom_failed) begin $display("ROM verify FAILED"); $finish; end
+    end
+    always @(posedge rom_loaded) $display("[%0t] ROM loaded and verified, RAM cleared", $time);
+
+    //--- HDMI path: frame buffer, 720p scaler, start-up screen (+hdmi=1) ----------------------
+    reg clk_hdmi = 1'b0;
+    always #6.734006734 clk_hdmi = ~clk_hdmi;    // 74.25 MHz
+    integer hdmi_arg, wide_arg;
+    initial begin
+        if (!$value$plusargs("hdmi=%d", hdmi_arg)) hdmi_arg = 0;
+        if (!$value$plusargs("wide=%d", wide_arg)) wide_arg = 0;
+    end
+    wire [10:0] hx;
+    wire [9:0]  hy;
+    wire [23:0] hrgb, boot_rgb;
+    integer vmode_arg;
+    initial if (!$value$plusargs("vmode=%d", vmode_arg)) vmode_arg = 0;
+    wire [10:0] hline_w;
+    wire hlocked;
+    lynx_video_hdmi hdmi_video (
+        .clk_sys(clk), .lynx_de(vid_de), .lynx_vsync(vs), .lynx_ma(vid_ma), .lynx_regs(vid_regs),
+        .lynx_altg(vid_altg), .lynx_off(vid_off), .clk_hdmi(clk_hdmi), .reset(sys_reset),
+        .video_mode(vmode_arg[1:0]), .video_wide(wide_arg[0]), .vram_a2(vid_a2), .vram_q2(vid_q2),
+        .vram_a3(vid_a3), .vram_q3(vid_q3), .line_width(hline_w), .locked(hlocked),
+        .x(hx), .y(hy), .rgb(hrgb)
+    );
+    lynx_boot_status hdmi_boot (
+        .clk(clk_hdmi), .reset(sys_reset), .x(hx), .y(hy),
+        .status(rom_loaded ? 4'd3 : 4'd4), .progress(rom_progress), .rgb(boot_rgb)
+    );
+    wire [23:0] drgb, trgb, trgb_full;
+    integer overlay_arg;
+    initial if (!$value$plusargs("overlay=%d", overlay_arg)) overlay_arg = 1;
+    assign trgb = overlay_arg ? trgb_full : hrgb;
+    wire [23:0] drgb_full;
+    assign drgb = overlay_arg ? drgb_full : hrgb;
+    lynx_text_line hdmi_text (
+        .clk(clk_hdmi), .enable(1'b1), .x(hx), .y(hy),
+        .text({"TYPE MLOAD ", 8'h22, "GAME 1.0", 8'h22, " (A-Z)%:+-/!", {3{8'h20}}}),
+        .rgb_in(hrgb), .rgb_out(trgb_full)
+    );
+    lynx_debug_line hdmi_debug (
+        .clk(clk_hdmi), .enable(1'b1), .x(hx), .y(hy), .pc(lynx.dbg_pc), .flags(8'b01100101),
+        .frames(8'h3c), .events(32'h01020304), .trace(lynx.dbg_trace), .rgb_in(trgb), .rgb_out(drgb_full)
+    );
+    reg [2:0] hframe [0:1279][0:719];
+    reg [0:0] bframe [0:1279][0:719];
+    integer hfd, hxx, hyy, hdmi_frames = 0;
+    reg hdmi_dump = 1'b0;
+    always @(posedge clk_hdmi) begin
+        if (hx < 1280 && hy < 720) begin
+            hframe[hx][hy] <= {drgb[23], drgb[15], drgb[7]};
+            bframe[hx][hy] <= boot_rgb[23];
+        end
+        if (hx == 0 && hy == 720 && hdmi_dump) begin
+            hfd = $fopen("sim/out/hdmi_720p.ppm", "w");
+            $fwrite(hfd, "P3\n1280 720\n1\n");
+            for (hyy = 0; hyy < 720; hyy = hyy + 1)
+                for (hxx = 0; hxx < 1280; hxx = hxx + 1)
+                    $fwrite(hfd, "%0d %0d %0d\n", hframe[hxx][hyy][2], hframe[hxx][hyy][1], hframe[hxx][hyy][0]);
+            $fclose(hfd);
+            hfd = $fopen("sim/out/hdmi_boot.ppm", "w");
+            $fwrite(hfd, "P1\n1280 720\n");
+            for (hyy = 0; hyy < 720; hyy = hyy + 1)
+                for (hxx = 0; hxx < 1280; hxx = hxx + 1)
+                    $fwrite(hfd, "%0d\n", bframe[hxx][hyy]);
+            $fclose(hfd);
+            $display("HDMI frame written");
+            $finish;
+        end
+    end
+
+    //--- frame capture -> PPM ----------------------------------------------------------------
+    reg [2:0] fb [0:65535];
+    reg hs_d = 0, vs_d = 0, line_had = 0;
+    reg [8:0] cx = 0, cy = 0, max_x = 0, max_y = 0;
+    integer frame = 0, fd, px, py;
+    reg [8*64-1:0] name;
+
+    integer locklog_arg, lock_events = 0;
+    initial if (!$value$plusargs("locklog=%d", locklog_arg)) locklog_arg = 0;
+    always @(posedge clk_hdmi)
+        if (hdmi_video.ev2) begin
+            lock_events = lock_events + 1;
+            if (lock_events <= locklog_arg)
+                $display("lock %0d: err %0d pending %0d (y %0d x %0d)", lock_events,
+                         hdmi_video.err, hdmi_video.pending, hy, hx);
+        end
+
+    // the Lynx lines as lynx_video_hdmi writes them into its line buffer
+    integer fk;
+    reg [23:0] fword;
+    always @(posedge clk_hdmi)
+        if (hdmi_video.t2_v == 2'b11 && !hdmi_video.src_y[8]) begin
+            fword = hdmi_video.t2_in ? {hdmi_video.off2_s[1] ? 8'h00 : vid_q2, hdmi_video.green_t, hdmi_video.blue_t} : 24'h0;
+            for (fk = 0; fk < 8; fk = fk + 1)
+                fb[{hdmi_video.src_y[7:0], hdmi_video.t2_col, 3'(fk)}] <= {fword[23 - fk], fword[15 - fk], fword[7 - fk]};
+        end
+
+    always @(posedge clk) if (ce_pix) begin
+        hs_d <= hs; vs_d <= vs;
+        if (!hb && !vb) begin
+            cx <= cx + 1'd1; line_had <= 1'b1;
+            if (cx + 1 > max_x) max_x <= cx + 1'd1;
+        end
+        if (hs && !hs_d) begin
+            cx <= 0; line_had <= 0;
+            if (line_had) begin cy <= cy + 1'd1; if (cy + 1 > max_y) max_y <= cy + 1'd1; end
+        end
+        if (vs && !vs_d) begin
+            cy <= 0;
+            frame = frame + 1;
+            if (frame % 20 == 0 || frame == frames_arg) begin
+                $sformat(name, "sim/out/%0s_%0d.ppm", tag, frame);
+                fd = $fopen(name, "w");
+                $fwrite(fd, "P3\n256 256\n1\n");
+                for (py = 0; py < 256; py = py + 1)
+                    for (px = 0; px < 256; px = px + 1)
+                        $fwrite(fd, "%0d %0d %0d\n", fb[py*256+px][2], fb[py*256+px][1], fb[py*256+px][0]);
+                $fclose(fd);
+                $display("[%0t] frame %0d: trace %h, %0dx%0d active, %0d CPU reads, %0d wait states, %0d cpu_ce mismatches, disk %0d/%0d",
+                         $time, frame, lynx.dbg_trace, max_x, max_y, cpu_reads, wait_clocks, ce_mismatch, dsk_reads, dsk_writes);
+                if (tap_len != 0) $display("    tape at %0d / %0d (%0d%%), motor %0d, running %0d", tap_pos, tap_len,
+                                           tap_pos * 100 / tap_len, motor, tap_running);
+                $display("    HDMI: locked %0d, pending %0d, start address %h, R1 %0d R6 %0d R9 %0d",
+                         hlocked, hdmi_video.pending, hdmi_video.new_ma, hdmi_video.new_regs[7:0],
+                         hdmi_video.new_regs[14:8], hdmi_video.new_regs[19:15]);
+                $fflush();
+            end
+            max_x <= 0; max_y <= 0;
+            if (frame >= key_start) typing <= 1'b1;
+            if (frame >= frames_arg) begin
+                save_disk;
+                if (hdmi_arg != 0) hdmi_dump <= 1'b1;
+                else $finish;
+            end
+        end
+    end
+
+endmodule

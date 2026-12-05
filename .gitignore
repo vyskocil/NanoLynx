@@ -1,0 +1,23 @@
+# Gowin and simulation output
+impl/
+sim/out/
+*.fs
+*.bit
+*.gprj.user
+*.vcd
+*.fst
+
+# ROMs and media are user-supplied
+*.rom
+*.tap
+*.wav
+*.ldf
+*.tzx
+
+# Python and OS metadata
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

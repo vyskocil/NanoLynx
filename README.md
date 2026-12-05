@@ -1,0 +1,791 @@
+# NanoLynx
+
+Camputers Lynx 48K / 96K sur Sipeed Tang Nano 20K.
+
+## Français
+
+NanoLynx transforme une Tang Nano 20K en Camputers Lynx, l'ordinateur britannique à Z80 de 1983.
+
+> **NanoLynx est un projet dérivé de [NanoQL](https://github.com/pR-0000/NanoQL).** Il reprend de
+> NanoQL tout ce qui entoure la machine sur la carte : sortie HDMI 720p, SDRAM, menu à l'écran,
+> clavier USB, et le firmware NanoQL du BL616 (FPGA Companion et NanoQL Link).
+>
+> - **Installation initiale de la Tang Nano 20K : suivez celle de NanoQL**
+>   ([`docs/INSTALLATION.md`](https://github.com/pR-0000/NanoQL/blob/main/docs/INSTALLATION.md)) :
+>   firmware NanoQL sur le BL616, outils, formatage et préparation de la microSD. NanoLynx ne
+>   remplace ensuite que le bitstream du FPGA.
+> - **NanoLynx s'installe sur la même microSD que NanoQL, sans conflit** : ses fichiers portent
+>   d'autres noms (`lynx_boot.rom`, `nanolynx.ini`, dossier `Lynx/`), et chacun garde ses propres
+>   réglages. Pour passer de l'un à l'autre, il suffit de charger l'autre bitstream.
+
+La machine elle-même vient de [Lynx48_MiSTer](https://github.com/MiSTer-devel/Lynx48_MiSTer) (le Lynx de Kyp, fusionné par
+Shaeon, maintenu par alanswx).
+
+### État
+
+| | |
+|---|---|
+| Lynx 48K, 96K, 96K Scorpion | démarrent jusqu'au prompt BASIC en simulation, `PRINT 7-2` répond `5` |
+| Timing CPU | 4 MHz sans aucun état d'attente (vérifié en simulation) malgré la ROM et la RAM en SDRAM |
+| Vidéo | jusqu'à 256 x 256 (252 lignes pour la ROM, 256 pour certains jeux) → HDMI 1280 x 720 à 50 ou 60 Hz, dessiné ligne par ligne depuis la mémoire vidéo ; en 50 Hz, l'image HDMI suit exactement celle du Lynx (49,76 Hz) |
+| Son | DAC 6 bits du Lynx (+ signal cassette en option) sur l'audio HDMI |
+| Cassette | `.TAP` et `.WAV` lus directement depuis la microSD, moteur piloté par le Lynx, turbo 4x |
+| Disquette | `.LDF` (WD1793, 96K) |
+| Clavier / joysticks | USB via le BL616, QWERTY ou AZERTY ; clavier de l'ordinateur par NanoLynx Assistant ; deux joysticks USB |
+| Compilation | Gowin EDA 1.9.12.04 : bitstream généré ; 48 MHz respecté, la ligne de diagnostic HDMI corrigée reste à recompiler (voir ci-dessous) |
+| Matériel | fonctionne sur la carte depuis le 4 décembre 2026 : Lynx 48K, 96K et 96K Scorpion, menu F12, clavier USB, jeux `.TAP`, disquettes ; `.WAV` et la vidéo ligne par ligne (5 décembre) pas encore essayés sur carte |
+
+Le Lynx 128K n'est pas encore inclus. Ses 64 Kio de mémoire vidéo demandent 32 blocs BSRAM ; depuis
+que l'image HDMI est dessinée ligne par ligne, le tampon d'image (12 blocs) a disparu et cette place
+existe (voir la feuille de route).
+
+### Matériel
+
+- Sipeed Tang Nano 20K (révision 3921 ou 3923) ;
+- carte microSD FAT32 (MBR) ou exFAT ;
+- écran HDMI ;
+- clavier USB (par un hub ou adaptateur OTG sur le port USB-C), joysticks USB facultatifs.
+
+### Installation
+
+1. **Installer NanoQL** sur la Tang Nano 20K en suivant son guide
+   ([`docs/INSTALLATION.md`](https://github.com/pR-0000/NanoQL/blob/main/docs/INSTALLATION.md),
+   assistant `tools/nanoql_setup.pyw`) : firmware NanoQL sur le BL616, microSD formatée et préparée.
+   Quand NanoQL démarre, la carte est prête pour NanoLynx. (Le firmware FPGA Companion standard de
+   MiSTle-Dev fonctionne aussi, mais sans NanoQL Link, donc sans NanoLynx Assistant.)
+
+2. **Récupérer le bitstream** : téléchargez `NanoLynx.fs` dans la dernière version de la page
+   [Releases](https://github.com/vyskocil/NanoLynx/releases). Pour le compiler vous-même avec
+   Gowin EDA (version éducation suffisante) :
+
+   ```bash
+   gw_sh build.tcl
+   ```
+
+   Le résultat est `impl/pnr/NanoLynx.fs`. Sous Windows, placez le projet dans un dossier local court
+   (par exemple `C:\NanoLynx`) : depuis le Bureau (souvent synchronisé par OneDrive), Gowin s'arrête avec
+   `PJ2002 Fail to generate device configuration file`. Le script efface `impl/` à chaque compilation.
+
+3. **Mettre NanoLynx dans le FPGA**, par le firmware NanoQL et la prise USB-C : NanoLynx Assistant
+   (*FPGA* → *Écrire en Flash*), ou en ligne de commande :
+
+   ```bash
+   python3 tools/nanolynx_link.py fpga-flash NanoLynx.fs
+   ```
+
+   `fpga` au lieu de `fpga-flash` charge NanoLynx seulement jusqu'à l'extinction : la Flash garde
+   alors NanoQL. Avec le firmware Sipeed d'origine du BL616, `openFPGALoader -b tangnano20k -f
+   NanoLynx.fs` écrit aussi la Flash.
+
+4. **Ajouter le Lynx sur la microSD de NanoQL**, avec le jeu de ROM du Lynx (le `boot.rom` de 64 Kio
+   de Lynx48_MiSTer, copié sous le nom `lynx_boot.rom`) :
+
+   ```bash
+   python3 tools/prepare_sd_card.py /Volumes/NOM_DE_LA_CARTE
+   ```
+
+   Au premier démarrage, l'écran indique `SELECT THE LYNX ROM` : `F12` → *Machine* → *ROM* →
+   `lynx_boot.rom`. Le choix est enregistré dans `nanolynx.ini` et rechargé ensuite automatiquement.
+   Une carte préparée par une version précédente porte encore `boot.rom` : choisissez
+   `lynx_boot.rom`, puis `boot.rom` peut être supprimé.
+
+#### Une microSD pour NanoQL et NanoLynx
+
+| | NanoQL | NanoLynx |
+|---|---|---|
+| ROM (racine de la carte) | `QL.rom`, `IPC.rom`, `QSound.rom` | `lynx_boot.rom` |
+| Réglages du menu F12 | `nanoql.ini` | `nanolynx.ini` |
+| Images | `NanoQL/` (Microdrives…) | `Lynx/Tapes`, `Lynx/Disks` |
+| Envoi par NanoQL Link | `NanoQL/Drive1` | `NanoQL/Drive1/Lynx` |
+
+`prepare_sd_card.py` ne supprime rien et ne touche à aucun fichier de NanoQL. Le BL616 garde le même
+firmware : seul le bitstream du FPGA change d'une machine à l'autre.
+
+### Menu (F12)
+
+| Entrée | |
+|---|---|
+| Execution | Running / Paused (F9 avec le firmware NanoQL) |
+| Tape | image `.TAP` ou `.WAV` ; elle est rembobinée à chaque montage |
+| Rewind tape | retour au début de la bande |
+| Disk | image `.LDF` (Lynx 96K : `XROM` puis `EXT DIR`, `EXT LOAD "NOM"`) |
+| Machine › ROM | jeu de ROM (`lynx_boot.rom`) |
+| Machine › Model | Lynx 48K, Lynx 96K, 96K Scorpion (appliqué avec une réinitialisation) |
+| Machine › CAS blanking | Off (défaut) / On (nécessaire aux aventures Level 9 ; le texte blanc montre alors des franges colorées pendant que la ROM écrit à l'écran) |
+| Machine › Tape speed | 4x (défaut : CPU et bande 4 fois plus vite tant que le moteur tourne) / Normal |
+| Machine › Reset Lynx | |
+| Display › HDMI | 720p 50 Hz (défaut : au rythme exact du Lynx, sans déchirure) / 60 Hz / 50 Hz std (720p 50 Hz standard, si un écran refuse le premier) |
+| Display › Aspect | Original (forme d'image du Lynx, 864 x 704) / Wide (1024 x 704) |
+| Display › Tape info | On (défaut) / Off : nom du fichier suivant sur la cassette et commande à taper ; la ligne s'efface 10 s après son dernier changement et revient pendant la lecture |
+| Display › Debug | ligne de diagnostic en bas de l'écran (voir « Mise au point sur carte ») |
+| Input › USB keyboard | QWERTY (touches à la place du Lynx) / AZERTY (caractères inscrits) |
+| Input › Swap joysticks | |
+| Audio › Tape audio | entendre la bande pendant le chargement |
+
+F9 ou F10 réinitialisent le Lynx (avec le firmware NanoQL, F9 met en pause ; utilisez F10).
+
+### Charger un programme
+
+Le Lynx charge par nom, sans joker : il faut taper le nom inscrit sur la bande, qui n'est souvent pas
+celui du fichier. NanoLynx le lit dans le `.TAP` et l'affiche en bas à gauche de l'image
+(*Display › Tape info*) :
+
+    TYPE LOAD "NOM"        bande arrêtée devant un programme BASIC : taper LOAD "NOM", puis RUN
+    TYPE MLOAD "NOM"       bande arrêtée devant du code machine
+    TAPE > NOM   42%       pendant la lecture
+    TAPE: DATA FILE        fichier de données sans nom (aventures Level 9), lu par le programme
+    TAPE: LOADER DATA      données d'un chargeur personnalisé
+    TAPE: END - REWIND IN MENU
+
+Sur une cassette à plusieurs fichiers, la ligne donne le fichier suivant à chaque arrêt du moteur.
+
+`TAPE 1` à `TAPE 5` (900 à 2100 bauds, avant LOAD) sont suivis par le lecteur `.TAP` ; avec le turbo 4x,
+`TAPE 5` charge très vite. ESC interrompt un LOAD qui attend. Un `.WAV` (PCM 8 ou 16 bits) est joué
+tel qu'enregistré : tapez le `TAPE n` utilisé à l'enregistrement. Pour le turbo, préférez un WAV
+8 bits mono : le BL616 doit fournir les secteurs au rythme du signal.
+
+### Disquettes
+
+Il faut un **Lynx 96K** (Machine › Model) : le 48K n'a pas d'interface disque. Choisissez l'image avec
+*Disk* dans le menu, puis tapez `XROM` (LynxDOS 1.0 se charge) et utilisez les commandes `EXT` :
+
+    EXT DIR                 contenu de la disquette
+    EXT SAVE "NOM"          sauvegarde du programme BASIC     EXT LOAD "NOM"
+    EXT MSAVE / EXT MLOAD   code machine                      EXT ERASE "NOM", EXT RENAME, EXT INFO
+    EXT FO.                 formatage (EXT FORMAT "A:") : répondre Y à « OK to format (Y/N)? »
+    EXT BOOT                disquette CP/M
+
+Le menu du BL616 ne peut qu'ouvrir des fichiers existants : les disquettes vierges se créent sur la carte.
+
+```bash
+python3 tools/make_blank_ldf.py /Volumes/NOM_DE_LA_CARTE/Lynx/Disks/TRAVAIL.LDF
+```
+
+```bash
+python3 tools/prepare_sd_card.py /Volumes/NOM_DE_LA_CARTE --blank-disks 4
+```
+
+Ces images sont déjà formatées : ce sont, octet pour octet, celles que laisse `EXT FO.` de LynxDOS 1.0
+(vérifié en simulation), on peut donc faire `EXT SAVE` directement après `XROM`. `--unformatted` donne
+une image vide, à formater avec `EXT FO.`. LynxDOS 1.0 utilise 200 Ko de n'importe quelle disquette
+(40 pistes, une face) : 200 Ko est la bonne taille. Les écritures vont directement dans le fichier
+`.LDF` de la microSD.
+
+Le Lynx n'a pas de tampon clavier : une touche frappée pendant qu'il exécute une commande est perdue.
+
+### Clavier
+
+Les lettres donnent des majuscules sans Shift, comme sur le Lynx. Backspace est DELETE, Caps Lock est
+SHIFT LOCK, Fin est la touche End du Lynx.
+
+- **QWERTY** : les touches du PC sont aux places de celles du Lynx (`"` est Shift+2, `:` est la touche
+  à droite de `;`).
+- **AZERTY** : les lettres suivent leurs étiquettes AZERTY. La rangée du haut donne son chiffre sans
+  Shift, comme sur le Lynx, et le signe inscrit à côté avec Shift : Shift+`1` donne `&`, Shift+`3`
+  donne `"`, Shift+`8` donne `_`. Les autres touches donnent le caractère inscrit dessus, et AltGr
+  donne `@`, `#`, `[`, `]`, `^` et `` ` ``. NanoLynx appuie lui-même, ou relâche, le Shift du Lynx
+  que demande le caractère. Un caractère absent du Lynx donne l'autre caractère de sa touche :
+  `é`/`2` donne toujours `2`, `ù`/`%` toujours `%`, Shift+`$` donne `$`. Seuls `²` et les signes
+  d'AltGr absents du Lynx (`~ { | \ }`…) ne donnent rien. Les appuis très rapprochés passent un par
+  un, dans l'ordre, environ 60 ms chacun.
+
+Comme dans NanoQL, une touche reste enfoncée au moins 40 ms côté Lynx, même si le relâchement arrive plus
+tôt (la ROM ne voit pas un appui de moins de 10 ms environ), et un rapport USB « tout relâché » remet la
+matrice à zéro si un relâchement s'est perdu.
+
+### NanoLynx Assistant
+
+`tools/nanolynx_assistant.pyw` reprend, de NanoQL Assistant, ce qui sert au Lynx. La carte est branchée
+à l'ordinateur par son port USB-C, avec le firmware NanoQL sur le BL616 (NanoQL Link) :
+
+```bash
+python3 tools/nanolynx_assistant.pyw
+```
+
+- **Clavier** : le clavier de l'ordinateur tape sur le Lynx, comme un clavier USB branché sur la
+  carte. L'Assistant lit la touche physique et demande à la disposition de l'ordinateur (Mac ou PC,
+  AZERTY ou QWERTY) le caractère qu'elle donne. Les lettres sont celles du Lynx (majuscule sans Shift),
+  la rangée du haut donne ses chiffres sans Shift (option), et les autres signes arrivent tels
+  qu'inscrits. Comme pour le clavier USB, un caractère absent du Lynx donne l'autre caractère de sa
+  touche (`é`/`2` donne toujours `2`). Le réglage *USB keyboard* du menu ne compte pas ici. F6 rend
+  le clavier à l'ordinateur, F12 ouvre le menu, F10 réinitialise le Lynx. Sur Mac, il faut autoriser
+  Terminal ou Python dans *Confidentialité et sécurité › Surveillance de l'entrée* et *Accessibilité*.
+  Quand le BL616 écrit sur une microSD lente (un réglage du menu enregistré, par exemple), il peut ne
+  plus répondre pendant quelques secondes : le clavier attend jusqu'à 30 s au lieu de s'arrêter, et
+  les touches arrivent ensuite, comme celles du clavier USB.
+- **Carte microSD** : préparer une carte branchée sur l'ordinateur (ROM, dossiers, disquettes
+  vierges), créer un fichier disquette vierge, ou envoyer des cassettes et disquettes sur la carte
+  restée dans NanoLynx. Le firmware ne donne accès qu'au dossier `NanoQL/Drive1` : les fichiers vont
+  dans `NanoQL/Drive1/Lynx`, à ouvrir depuis *Tape* ou *Disk* dans le menu F12.
+- **FPGA** : charger un bitstream `.fs` jusqu'à l'extinction, ou l'écrire dans la Flash.
+
+En ligne de commande, `tools/nanolynx_link.py` fait la même chose (`keyboard`, `keymap`, `sd-list`,
+`sd-put`, `fpga`, `fpga-flash`) ; `python3 tools/nanolynx_link.py keymap` affiche ce que donne
+chaque touche. `tools/test_nanolynx_keyboard.py` vérifie la traduction sans carte.
+
+Le clavier distant de NanoQL Assistant marche aussi, mais il envoie des caractères préparés pour le QL :
+NanoLynx les retrouve (signes `!"#$%&'()*+,-./:;<=>?@[]^_`), mais la rangée du haut y garde les
+habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui imposer
+`--ql-layout uk`.
+
+### Architecture
+
+```
+            microSD (images)                     clavier/joysticks USB
+                  │                                       │
+           ┌──────┴──────── BL616 : FPGA Companion ───────┴──────┐
+           │ SPI : système (menu XML, réglages), HID, OSD, SD    │
+           └──────┬──────────────────────────────────────────────┘
+                  │ secteurs 512 o (slot 0 ROM, 1 cassette, 2 disque)
+   lynx_sd_arbiter ├─ lynx_rom_loader ─→ SDRAM (ROM 64 Kio + RAM 64 Kio)
+                   ├─ lynx_tape_sd ────→ lynx_tap / lynx_wav ─→ entrée cassette
+                   └─ pont WD1793
+                                          lynx_sdram (WAIT_n)
+                                                 │
+   lynx_machine : Z80 (t80sv) + 6845 + VRAM BSRAM 2x16 Kio + WD1793 + E/S du Lynx
+                  │ état du 6845 ; port de lecture de la VRAM à 74,25 MHz
+   lynx_video_hdmi : chaque ligne HDMI lue dans la VRAM → 720p mis à l'échelle, verrouillé sur le Lynx
+                  │
+   OSD companion → lynx_hdmi (TMDS + audio 48 kHz)
+```
+
+- **Mémoire** : la ROM (8 pages de 8 Kio, disposition `boot.rom` de Lynx48_MiSTer) et la RAM utilisateur
+  sont en SDRAM. Une lecture du Z80 démarre quand MREQ et RD passent à 0 ; la SDRAM (cycle de
+  9 horloges à 48 MHz) répond avant que WAIT_n ne soit échantillonné en T2. Le rafraîchissement est
+  placé juste après une lecture servie : à 4 MHz, aucun cycle n'est jamais allongé. En turbo, les états
+  d'attente sont réels et la base de temps de la bande ne compte que les T-states effectivement
+  exécutés, pour que les boucles de la ROM mesurent toujours les bonnes durées.
+- **Vidéo** : comme NanoQL, qui lit chaque ligne du QL en mémoire, NanoLynx n'a plus de tampon
+  d'image. Pendant le retour de ligne, le côté HDMI lit dans la mémoire vidéo du Lynx (port de lecture
+  des BSRAM, à 74,25 MHz) la ligne suivante, soit 32 octets de chaque couleur, dans un tampon de deux
+  lignes, puis l'agrandit. Les adresses sont celles du 6845 : au début de chaque image du Lynx, le
+  côté Lynx relève l'adresse de départ que le 6845 vient de prendre dans R12/R13, ainsi que R1, R6 et
+  R9 ; l'image HDMI parcourt ensuite les rangées de R9+1 lignes à partir de là.
+- **Fréquence** : NanoQL a corrigé les saccades en 50 Hz en rapprochant sa sortie (50,076 Hz) de la
+  fréquence du QL (50,080 Hz). Le Lynx tourne à 49,761 Hz (48 x 314 caractères à 0,75 MHz), soit
+  exactement 1 492 128 périodes de 74,25 MHz, car les deux horloges viennent du quartz 27 MHz de la
+  carte. En *720p 50 Hz*, chaque image HDMI dure donc exactement cela : 750 lignes de 1989 ou
+  1990 périodes, au lieu de 1980. L'image ne glisse plus jamais par rapport au Lynx, alors qu'avec
+  1980 périodes elle sautait une image toutes les 4 s environ. En plus, l'image HDMI est mise en phase
+  avec celle du Lynx : chaque début d'image du Lynx est repéré sur le balayage HDMI, et l'écart est
+  rattrapé sur les lignes suivantes, en les allongeant ou raccourcissant d'au plus 2 périodes (1400 par
+  image au plus). L'écart est nul une image plus tard. Au démarrage, l'accrochage prend au plus
+  11 secondes. Une fois accroché, l'image HDMI commence 2 lignes après celle du Lynx, avec l'adresse de
+  départ que le 6845 a prise pour cette image : un programme qui écrit l'écran au rythme du Lynx ne
+  déchire plus l'image. Seul le palier avant des lignes varie (synchro 449 périodes après l'image,
+  palier arrière de 218 à 223 périodes au lieu de 220). Si un écran n'accepte pas ce signal,
+  *720p 50 Hz std* donne le 720p 50 Hz standard, sans verrouillage. Le bit 5 de `FL` dans la ligne de
+  diagnostic indique l'accrochage.
+- **Ressources** (Gowin EDA 1.9.12.04, GW2AR-LV18QN88C8/I7) :
+
+  | Ressource | Utilisation |
+  |---|---:|
+  | Logique | 14 632 / 20 736 (71 %) |
+  | Registres | 5 759 / 15 915 (37 %) |
+  | BSRAM | 24 / 46 (53 %) |
+  | rPLL | 2 / 2 |
+
+  Compilation du 5 décembre 2026, avec la vidéo ligne par ligne. Le rendu HDMI n'utilise que 342 LUT,
+  127 ALU et 1 bloc BSRAM ; la BSRAM passe de 35 à 24 blocs. La logique a augmenté depuis la première
+  compilation (47 %) surtout avec la ligne d'information cassette (`lynx_tape_info`, 1 393 LUT) et le
+  clavier (`lynx_companion_hid`, 1 751 LUT). Fmax : 47,52 MHz pour le domaine système à 48 MHz
+  (−0,21 ns sur 5 chemins, 25 niveaux de logique ; il était à 48,15 MHz), 75,1 MHz pour le domaine HDMI
+  à 74,25 MHz. Les autres chemins négatifs de ce rapport partaient tous de `hdmi_out/audio_phase[4]`,
+  l'horloge audio 48 kHz que Gowin prenait pour une horloge à 100 MHz, et remplissaient la liste des
+  pires chemins. Depuis, `src/NanoLynx.sdc` déclare chaque horloge (48 MHz, 74,25 MHz, SPI du BL616,
+  audio 48 kHz, 27 MHz) et les déclare asynchrones entre elles : le rapport ne montre plus que les
+  vrais chemins de chaque domaine. La compilation suivante a montré 10 chemins trop longs à 48 MHz
+  et 5 à 74,25 MHz ; ils sont raccourcis : le SDC donne 3 horloges aux chemins internes du Z80 (il
+  n'avance qu'une horloge sur 3 en turbo, une sur 12 sinon), `lynx_companion_hid` met l'octet SPI et
+  sa recherche de touche en registre avant de les traiter, `lynx_tape_info` met son texte en registre
+  avant de le comparer, et l'encodeur TMDS (`src/hdmi/tmds_channel.sv`) travaille en deux étages
+  (tout le flux HDMI a un pixel de retard, vérifié identique sur 200 000 pixels aléatoires). Avec ces
+  corrections (compilation du 5 décembre, 16 h 25), le domaine 48 MHz passe à 48,32 MHz (20 niveaux
+  de logique) ; la logique reste à 71 % et la BSRAM à 25 / 46. Seule la ligne de diagnostic manquait
+  encore 1,36 ns à 74,25 MHz : elle prend maintenant sa colonne deux pixels à l'avance et en registre
+  avant de chercher le caractère (image identique en simulation), à confirmer par la prochaine
+  compilation.
+
+| Fichier | Origine |
+|---|---|
+| `src/lynx/lynx_48k.v`, `cpu.v`, `vram.v`, `UM6845R.v`, `wd1793.sv`, `lynx_tap.sv`, `lynx_wav.sv`, `t80sv/` | Lynx48_MiSTer (`cpu.v` et `lynx_48k.v` : entrée WAIT_n ajoutée ; `lynx_48k.v`, `vram.v`, `UM6845R.v` : `video_48k` remplacé par le rendu HDMI, qui a sa propre horloge de lecture et reçoit l'état du 6845) |
+| `src/lynx/lynx_machine.sv` | dérivé de `lynx_core.sv` de Lynx48_MiSTer (48K/96K, mémoire externe, pause) |
+| `src/hdmi/`, `src/sdram/sdram.v`, `src/gowin_*`, `src/companion/vendor/`, `src/ws2812_status.sv`, `src/NanoLynx.cst` | NanoQL (MiSTeryNano, hdl-util/hdmi ; `hdmi.sv` : longueur de ligne variable, `tmds_channel.sv` : deux étages) |
+| `src/companion/lynx_companion_sysctrl.sv`, `lynx_companion_osd.sv`, `src/lynx_boot_status.sv`, `src/lynx_rom_loader.sv`, `src/lynx_sd_arbiter.sv`, `src/lynx_hdmi.sv` | adaptés de NanoQL |
+| `src/lynx_sdram.sv`, `src/lynx_tape_sd.sv`, `src/lynx_video_hdmi.sv`, `src/companion/lynx_companion_hid.sv`, `src/nanolynx_top.sv` | nouveaux |
+
+### Mise au point sur carte
+
+*Display › Debug : On* affiche en bas de l'image, environ 8 fois par seconde :
+
+    M1 aaaa dd aaaa dd aaaa dd aaaa dd
+    PC xxxx  FL bbbbbbbb  VS xx  EV ssmmrrkk
+
+- `PC` : adresse de la dernière instruction lue par le Z80 (si elle ne bouge plus, le CPU est bloqué) ;
+- `FL` (de gauche à droite) : ESC enfoncé, 6845 actif (DE vu), HDMI accroché au Lynx (en 720p 50 Hz),
+  WAIT_n bloqué, pause, /INT actif, modèle (2 bits) ;
+- `VS` : nombre de synchros verticales du 6845 (doit défiler à 50 par seconde) ;
+- `M1` : les 4 premières lectures d'instruction après le reset du Lynx (adresse, octet) ; une ROM 48K/96K
+  donne `0000 F3 0001 3E 0003 D3 0005 C3` ;
+- `EV` : compteurs remis à zéro seulement par la configuration du FPGA : resets internes (PLL, 1 au
+  démarrage), montages de la ROM par le BL616, resets du menu, resets F9/F10.
+
+Un Lynx 48K qui fonctionne affiche par exemple `FL 01100000` et un `VS` qui défile.
+
+### Simulation
+
+Verilator 5 suffit (`brew install verilator`). Lynx48_MiSTer doit être cloné à côté de NanoLynx pour
+la ROM.
+
+```bash
+sh sim/lint.sh
+```
+
+```bash
+sh sim/run_boot.sh +frames=200 "+keys=PRINT 7-2~" +hdmi=1
+```
+
+```bash
+sh sim/run_tape_sd.sh
+```
+
+```bash
+sh sim/run_companion.sh
+```
+
+```bash
+sh sim/run_tape_info.sh
+```
+
+```bash
+sh sim/run_disk.sh
+```
+
+`run_boot.sh` fait tout le chemin : fausse microSD → chargeur ROM → contrôleur SDRAM → modèle de SDRAM
+→ Lynx → rendu HDMI ligne par ligne → images `sim/out/*.ppm` (les lignes du Lynx telles que le rendu
+les lit, et `hdmi_720p.ppm` avec `+hdmi=1`). Options : `+model=0|1|2`, `+turbo=1`, `+frames=N`,
+`+keys=texte` (`~` = RETURN), `+keystart=N`, `+wide=1`, `+vmode=0|1|2` (50 Hz Lynx, 60 Hz,
+50 Hz std), `+locklog=N` (erreur de phase HDMI des N premières images du Lynx), `+tap=fichier.tap` (cassette lue
+par `lynx_tap`, avec `+tapturbo=1` pour le 4x ; la position s'affiche toutes les 20 images).
+`+usb=texte` tape le texte sur un clavier USB AZERTY simulé, à travers `lynx_companion_hid`
+(`|` = pause d'une seconde, `+usbfast=1` : appui et relâchement envoyés ensemble comme le BL616).
+
+Après une modification du menu `src/companion/nanolynx.xml` :
+
+```bash
+python3 tools/build_companion_config.py
+```
+
+### Feuille de route
+
+- essai sur carte des cassettes `.WAV` ;
+- images `.TZX` (tzxplayer) ;
+- Lynx 128K : mémoire vidéo de 64 Kio en BSRAM (la place laissée par l'ancien tampon d'image), partagée entre les modèles et lue ligne par ligne par le rendu HDMI, RAM en SDRAM, `boot1.rom` ;
+- entrée cassette réelle sur une broche de la carte.
+
+### Crédits
+
+- **Kyp** : le Lynx FPGA ([lynx](https://github.com/Kyp069/lynx), [lynx128](https://github.com/Kyp069/lynx128)) ;
+- **Shaeon** (Carlos Palmero) : la fusion MiSTer, le jeu de ROM et `make_roms.py` ;
+- **alanswx** et les contributeurs de Lynx48_MiSTer (rampa069, Yo_Me, JasonA, JimmyStones, Fernando
+  Mosquera…) : le cœur Lynx48_MiSTer, `lynx_tap`, `lynx_wav` ;
+- **Rodimus** et les auteurs de T80 : t80sv ; **Sorgelig** : UM6845R et WD1793 ;
+- **Jonathan Markland** (Jynx), **MAME** (camplynx) : la référence matérielle ;
+- **NanoQL** : l'infrastructure Tang Nano 20K ; **Till Harbaum** (MiSTeryNano, FPGA Companion),
+  **Sameer Puri** (hdl-util/hdmi).
+
+### Licence
+
+GPL v3 (`LICENSE`), comme Lynx48_MiSTer et NanoQL. `src/lynx/t80sv` garde la licence de type BSD de T80.
+Aucune ROM n'est distribuée avec NanoLynx.
+
+## English
+
+NanoLynx turns a Tang Nano 20K into a Camputers Lynx, the British Z80 computer of 1983.
+
+> **NanoLynx is a project derived from [NanoQL](https://github.com/pR-0000/NanoQL).** It takes from
+> NanoQL everything around the machine on the board: 720p HDMI output, SDRAM, on-screen menu, USB
+> keyboard, and NanoQL's BL616 firmware (FPGA Companion and NanoQL Link).
+>
+> - **For the Tang Nano 20K's first installation, follow NanoQL's**
+>   ([`docs/INSTALLATION.md`](https://github.com/pR-0000/NanoQL/blob/main/docs/INSTALLATION.md)):
+>   NanoQL firmware on the BL616, tools, formatting and preparing the microSD. NanoLynx then only
+>   replaces the FPGA bitstream.
+> - **NanoLynx installs on the same microSD as NanoQL, without conflict**: its files have other
+>   names (`lynx_boot.rom`, `nanolynx.ini`, `Lynx/` folder), and each keeps its own settings. To go
+>   from one to the other, just load the other bitstream.
+
+The machine itself comes from [Lynx48_MiSTer](https://github.com/MiSTer-devel/Lynx48_MiSTer) (Kyp's Lynx, merged by Shaeon,
+maintained by alanswx).
+
+### Status
+
+| | |
+|---|---|
+| Lynx 48K, 96K, 96K Scorpion | boot to the BASIC prompt in simulation, `PRINT 7-2` answers `5` |
+| CPU timing | 4 MHz without any wait state (verified in simulation) despite ROM and RAM in SDRAM |
+| Video | up to 256 x 256 (252 lines for the ROM, 256 for some games) → HDMI 1280 x 720 at 50 or 60 Hz, drawn line by line from the video memory; at 50 Hz, the HDMI picture follows the Lynx's exactly (49.76 Hz) |
+| Sound | the Lynx's 6-bit DAC (+ tape signal as an option) on HDMI audio |
+| Tape | `.TAP` and `.WAV` read straight from the microSD, motor driven by the Lynx, 4x turbo |
+| Disk | `.LDF` (WD1793, 96K) |
+| Keyboard / joysticks | USB through the BL616, QWERTY or AZERTY; the computer's keyboard through NanoLynx Assistant; two USB joysticks |
+| Build | Gowin EDA 1.9.12.04: bitstream generated; 48 MHz met, the corrected HDMI debug line still to rebuild (see below) |
+| Hardware | runs on the board since 4 December 2026: Lynx 48K, 96K and 96K Scorpion, F12 menu, USB keyboard, `.TAP` games, disks; `.WAV` and the line-by-line video (5 December) not yet tried on the board |
+
+The Lynx 128K is not included yet. Its 64 KiB of video memory need 32 BSRAM blocks; since the HDMI
+picture is drawn line by line, the frame buffer (12 blocks) is gone and that room exists (see the
+roadmap).
+
+### Hardware
+
+- Sipeed Tang Nano 20K (revision 3921 or 3923);
+- FAT32 (MBR) or exFAT microSD card;
+- HDMI display;
+- USB keyboard (through a hub or OTG adapter on the USB-C port), optional USB joysticks.
+
+### Installation
+
+1. **Install NanoQL** on the Tang Nano 20K following its guide
+   ([`docs/INSTALLATION.md`](https://github.com/pR-0000/NanoQL/blob/main/docs/INSTALLATION.md),
+   `tools/nanoql_setup.pyw` assistant): NanoQL firmware on the BL616, microSD formatted and prepared.
+   Once NanoQL starts, the board is ready for NanoLynx. (MiSTle-Dev's standard FPGA Companion firmware
+   works too, but without NanoQL Link, so without NanoLynx Assistant.)
+
+2. **Get the bitstream**: download `NanoLynx.fs` from the latest version on the
+   [Releases](https://github.com/vyskocil/NanoLynx/releases) page. To build it yourself with Gowin EDA
+   (the education edition is enough):
+
+   ```bash
+   gw_sh build.tcl
+   ```
+
+   The result is `impl/pnr/NanoLynx.fs`. On Windows, put the project in a short local folder (for
+   example `C:\NanoLynx`): from the Desktop (often synchronised by OneDrive), Gowin stops with
+   `PJ2002 Fail to generate device configuration file`. The script erases `impl/` on every build.
+
+3. **Put NanoLynx in the FPGA**, through NanoQL's firmware and the USB-C port: NanoLynx Assistant
+   (*FPGA* → *Write to Flash*), or on the command line:
+
+   ```bash
+   python3 tools/nanolynx_link.py fpga-flash NanoLynx.fs
+   ```
+
+   `fpga` instead of `fpga-flash` loads NanoLynx only until power off: the Flash then keeps NanoQL.
+   With the BL616's original Sipeed firmware, `openFPGALoader -b tangnano20k -f NanoLynx.fs`
+   also writes the Flash.
+
+4. **Add the Lynx to NanoQL's microSD**, with the Lynx ROM set (Lynx48_MiSTer's 64 KiB `boot.rom`,
+   copied as `lynx_boot.rom`):
+
+   ```bash
+   python3 tools/prepare_sd_card.py /Volumes/CARD_NAME
+   ```
+
+   On the first start, the screen shows `SELECT THE LYNX ROM`: `F12` → *Machine* → *ROM* →
+   `lynx_boot.rom`. The choice is saved in `nanolynx.ini` and loaded again automatically afterwards.
+   A card prepared by an earlier version still has `boot.rom`: choose `lynx_boot.rom`, then
+   `boot.rom` can be deleted.
+
+#### One microSD for NanoQL and NanoLynx
+
+| | NanoQL | NanoLynx |
+|---|---|---|
+| ROM (card root) | `QL.rom`, `IPC.rom`, `QSound.rom` | `lynx_boot.rom` |
+| F12 menu settings | `nanoql.ini` | `nanolynx.ini` |
+| Images | `NanoQL/` (Microdrives…) | `Lynx/Tapes`, `Lynx/Disks` |
+| Sent through NanoQL Link | `NanoQL/Drive1` | `NanoQL/Drive1/Lynx` |
+
+`prepare_sd_card.py` deletes nothing and touches none of NanoQL's files. The BL616 keeps the same
+firmware: only the FPGA bitstream changes from one machine to the other.
+
+### Menu (F12)
+
+| Entry | |
+|---|---|
+| Execution | Running / Paused (F9 with the NanoQL firmware) |
+| Tape | `.TAP` or `.WAV` image; it is rewound each time it is mounted |
+| Rewind tape | back to the start of the tape |
+| Disk | `.LDF` image (Lynx 96K: `XROM` then `EXT DIR`, `EXT LOAD "NAME"`) |
+| Machine › ROM | ROM set (`lynx_boot.rom`) |
+| Machine › Model | Lynx 48K, Lynx 96K, 96K Scorpion (applied with a reset) |
+| Machine › CAS blanking | Off (default) / On (needed by the Level 9 adventures; white text then shows coloured fringes while the ROM writes to the screen) |
+| Machine › Tape speed | 4x (default: CPU and tape 4 times faster while the motor runs) / Normal |
+| Machine › Reset Lynx | |
+| Display › HDMI | 720p 50 Hz (default: at the Lynx's exact rate, no tearing) / 60 Hz / 50 Hz std (standard 720p 50 Hz, if a screen refuses the first) |
+| Display › Aspect | Original (the Lynx's picture shape, 864 x 704) / Wide (1024 x 704) |
+| Display › Tape info | On (default) / Off: name of the next file on the tape and the command to type; the line clears 10 s after its last change and comes back during loading |
+| Display › Debug | diagnostic line at the bottom of the screen (see "Debugging on the board") |
+| Input › USB keyboard | QWERTY (keys in the Lynx's places) / AZERTY (printed characters) |
+| Input › Swap joysticks | |
+| Audio › Tape audio | hear the tape while loading |
+
+F9 or F10 reset the Lynx (with the NanoQL firmware, F9 pauses; use F10).
+
+### Loading a program
+
+The Lynx loads by name, without wildcards: you must type the name written on the tape, which is often
+not the file's name. NanoLynx reads it in the `.TAP` and shows it at the bottom left of the picture
+(*Display › Tape info*):
+
+    TYPE LOAD "NAME"       tape stopped before a BASIC program: type LOAD "NAME", then RUN
+    TYPE MLOAD "NAME"      tape stopped before machine code
+    TAPE > NAME  42%       while loading
+    TAPE: DATA FILE        unnamed data file (Level 9 adventures), read by the program
+    TAPE: LOADER DATA      data of a custom loader
+    TAPE: END - REWIND IN MENU
+
+On a tape with several files, the line gives the next file each time the motor stops.
+
+`TAPE 1` to `TAPE 5` (900 to 2100 baud, before LOAD) are followed by the `.TAP` player; with the 4x
+turbo, `TAPE 5` loads very fast. ESC interrupts a waiting LOAD. A `.WAV` (8 or 16-bit PCM) is played as
+recorded: type the `TAPE n` used when it was recorded. For the turbo, prefer an 8-bit mono WAV: the
+BL616 must deliver the sectors at the pace of the signal.
+
+### Disks
+
+A **Lynx 96K** is needed (Machine › Model): the 48K has no disk interface. Choose the image with *Disk*
+in the menu, then type `XROM` (LynxDOS 1.0 loads) and use the `EXT` commands:
+
+    EXT DIR                 contents of the disk
+    EXT SAVE "NAME"         save the BASIC program        EXT LOAD "NAME"
+    EXT MSAVE / EXT MLOAD   machine code                  EXT ERASE "NAME", EXT RENAME, EXT INFO
+    EXT FO.                 format (EXT FORMAT "A:"): answer Y to "OK to format (Y/N)?"
+    EXT BOOT                CP/M disk
+
+The BL616's menu can only open existing files: blank disks are created on the card.
+
+```bash
+python3 tools/make_blank_ldf.py /Volumes/CARD_NAME/Lynx/Disks/WORK.LDF
+```
+
+```bash
+python3 tools/prepare_sd_card.py /Volumes/CARD_NAME --blank-disks 4
+```
+
+These images are already formatted: byte for byte, they are what LynxDOS 1.0's `EXT FO.` leaves
+(verified in simulation), so `EXT SAVE` works right after `XROM`. `--unformatted` gives an empty image,
+to be formatted with `EXT FO.`. LynxDOS 1.0 uses 200 KB of any disk (40 tracks, one side): 200 KB is
+the right size. Writes go straight into the `.LDF` file on the microSD.
+
+The Lynx has no keyboard buffer: a key typed while it runs a command is lost.
+
+### Keyboard
+
+Letters give capitals without Shift, as on the Lynx. Backspace is DELETE, Caps Lock is SHIFT LOCK,
+End is the Lynx's End key.
+
+- **QWERTY**: the PC keys are in the places of the Lynx's (`"` is Shift+2, `:` is the key right of
+  `;`).
+- **AZERTY**: letters follow their AZERTY labels. The number row gives its digit without Shift, as on
+  the Lynx, and the sign printed beside it with Shift: Shift+`1` gives `&`, Shift+`3` gives `"`,
+  Shift+`8` gives `_`. The other keys give the character printed on them, and AltGr gives `@`, `#`,
+  `[`, `]`, `^` and `` ` ``. NanoLynx itself presses, or releases, the Lynx Shift the character
+  needs. A character the Lynx lacks gives the other character of its key: `é`/`2` always gives `2`,
+  `ù`/`%` always `%`, Shift+`$` gives `$`. Only `²` and the AltGr signs the Lynx lacks (`~ { | \ }`…)
+  give nothing. Presses very close together go one at a time, in order, about 60 ms each.
+
+As in NanoQL, a key stays down at least 40 ms on the Lynx side, even if its release comes sooner (the
+ROM does not see a press shorter than about 10 ms), and an "all released" USB report clears the matrix
+if a release was lost.
+
+### NanoLynx Assistant
+
+`tools/nanolynx_assistant.pyw` takes from NanoQL Assistant what the Lynx uses. The board is connected
+to the computer by its USB-C port, with the NanoQL firmware on the BL616 (NanoQL Link):
+
+```bash
+python3 tools/nanolynx_assistant.pyw
+```
+
+- **Keyboard**: the computer's keyboard types on the Lynx, like a USB keyboard plugged into the
+  board. The Assistant reads the physical key and asks the computer's layout (Mac or PC, AZERTY or
+  QWERTY) which character it gives. Letters are the Lynx's (capital without Shift), the number row
+  gives its digits without Shift (an option), and the other signs arrive as printed. As for the USB
+  keyboard, a character the Lynx lacks gives the other character of its key (`é`/`2` always gives
+  `2`). The menu's *USB keyboard* setting does not count here. F6 gives the keyboard back to the
+  computer, F12 opens the menu, F10 resets the Lynx. On a Mac, Terminal or Python must be allowed in
+  *Privacy & Security › Input Monitoring* and *Accessibility*. When the BL616 writes to a slow
+  microSD (a menu setting being saved, for example), it may stop answering for a few seconds: the
+  keyboard waits up to 30 s instead of stopping, and the keys arrive afterwards, as the USB
+  keyboard's do.
+- **microSD card**: prepare a card plugged into the computer (ROM, folders, blank disks), create a
+  blank disk file, or send tapes and disks to the card left in NanoLynx. The firmware only gives
+  access to the `NanoQL/Drive1` folder: the files go to `NanoQL/Drive1/Lynx`, to be opened from
+  *Tape* or *Disk* in the F12 menu.
+- **FPGA**: load a `.fs` bitstream until power off, or write it to the Flash.
+
+On the command line, `tools/nanolynx_link.py` does the same (`keyboard`, `keymap`, `sd-list`,
+`sd-put`, `fpga`, `fpga-flash`); `python3 tools/nanolynx_link.py keymap` shows what each key gives.
+`tools/test_nanolynx_keyboard.py` checks the translation without a board.
+
+NanoQL Assistant's remote keyboard works too, but it sends characters prepared for the QL: NanoLynx
+recovers them (signs `!"#$%&'()*+,-./:;<=>?@[]^_`), but the number row keeps the computer's habits
+there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
+
+### Architecture
+
+```
+            microSD (images)                     USB keyboard/joysticks
+                  │                                       │
+           ┌──────┴──────── BL616: FPGA Companion ────────┴──────┐
+           │ SPI: system (XML menu, settings), HID, OSD, SD      │
+           └──────┬──────────────────────────────────────────────┘
+                  │ 512-byte sectors (slot 0 ROM, 1 tape, 2 disk)
+   lynx_sd_arbiter ├─ lynx_rom_loader ─→ SDRAM (64 KiB ROM + 64 KiB RAM)
+                   ├─ lynx_tape_sd ────→ lynx_tap / lynx_wav ─→ tape input
+                   └─ WD1793 bridge
+                                          lynx_sdram (WAIT_n)
+                                                 │
+   lynx_machine: Z80 (t80sv) + 6845 + BSRAM VRAM 2x16 KiB + WD1793 + Lynx I/O
+                  │ 6845 state; VRAM read port at 74.25 MHz
+   lynx_video_hdmi: each HDMI line read from the VRAM → scaled 720p, locked to the Lynx
+                  │
+   companion OSD → lynx_hdmi (TMDS + 48 kHz audio)
+```
+
+- **Memory**: the ROM (8 pages of 8 KiB, Lynx48_MiSTer's `boot.rom` layout) and the user RAM are in
+  SDRAM. A Z80 read starts when MREQ and RD go low; the SDRAM (9-clock cycle at 48 MHz) answers before
+  WAIT_n is sampled in T2. The refresh is placed just after an answered read: at 4 MHz, no cycle is
+  ever stretched. In turbo, the wait states are real and the tape's time base only counts the T-states
+  actually executed, so that the ROM's loops always measure the right durations.
+- **Video**: like NanoQL, which reads each QL line from memory, NanoLynx no longer has a frame buffer.
+  During the line retrace, the HDMI side reads the next line from the Lynx's video memory (the BSRAM
+  read port, at 74.25 MHz), 32 bytes of each colour, into a two-line buffer, then scales it up. The
+  addresses are the 6845's: at the start of each Lynx frame, the Lynx side records the start address
+  the 6845 has just taken from R12/R13, and R1, R6 and R9; the HDMI frame then walks rows of R9+1
+  lines from there.
+- **Rate**: NanoQL fixed the judder at 50 Hz by bringing its output (50.076 Hz) close to the QL's rate
+  (50.080 Hz). The Lynx runs at 49.761 Hz (48 x 314 characters at 0.75 MHz), which is exactly
+  1,492,128 periods of 74.25 MHz, because both clocks come from the board's 27 MHz crystal. In
+  *720p 50 Hz*, each HDMI frame therefore lasts exactly that: 750 lines of 1989 or 1990 periods,
+  instead of 1980. The picture never slips against the Lynx any more, while with 1980 periods it
+  skipped a frame about every 4 s. On top of that, the HDMI frame is put in phase with the Lynx's:
+  each Lynx frame start is timed on the HDMI raster, and the gap is made up over the next lines by
+  lengthening or shortening them by at most 2 periods (at most 1400 per frame). The gap is zero one
+  frame later. At start-up, locking takes at most 11 seconds. Once locked, the HDMI picture starts
+  2 lines after the Lynx's, with the start address the 6845 took for that frame: a program that
+  writes the screen in step with the Lynx no longer tears the picture. Only the lines' front porch
+  varies (sync 449 periods after the picture, back porch 218 to 223 periods instead of 220). If a
+  screen does not accept this signal, *720p 50 Hz std* gives the standard 720p 50 Hz, without
+  locking. Bit 5 of `FL` in the debug line shows the lock.
+- **Resources** (Gowin EDA 1.9.12.04, GW2AR-LV18QN88C8/I7):
+
+  | Resource | Use |
+  |---|---:|
+  | Logic | 14,632 / 20,736 (71 %) |
+  | Registers | 5,759 / 15,915 (37 %) |
+  | BSRAM | 24 / 46 (53 %) |
+  | rPLL | 2 / 2 |
+
+  Build of 5 December 2026, with the line-by-line video. The HDMI renderer uses only 342 LUTs,
+  127 ALUs and 1 BSRAM block; BSRAM goes from 35 to 24 blocks. Logic has grown since the first build
+  (47 %) mostly with the tape information line (`lynx_tape_info`, 1,393 LUTs) and the keyboard
+  (`lynx_companion_hid`, 1,751 LUTs). Fmax: 47.52 MHz for the 48 MHz system domain (−0.21 ns on
+  5 paths, 25 logic levels; it was 48.15 MHz), 75.1 MHz for the 74.25 MHz HDMI domain. The report's
+  other negative paths all started from `hdmi_out/audio_phase[4]`, the 48 kHz audio clock that Gowin
+  took for a 100 MHz clock, and filled the list of worst paths. Since then, `src/NanoLynx.sdc` declares
+  each clock (48 MHz, 74.25 MHz, the BL616's SPI, 48 kHz audio, 27 MHz) and declares them asynchronous
+  to each other: the report only shows each domain's real paths. The next build showed 10 paths too
+  long at 48 MHz and 5 at 74.25 MHz; they are shortened: the SDC gives the Z80's internal paths
+  3 clocks (it only moves one clock in 3 in turbo, one in 12 otherwise), `lynx_companion_hid`
+  registers the SPI byte and its key lookup before handling them, `lynx_tape_info` registers its text
+  before comparing it, and the TMDS encoder (`src/hdmi/tmds_channel.sv`) works in two stages (the
+  whole HDMI stream is one pixel later, checked identical over 200,000 random pixels). With these
+  fixes (build of 5 December, 16:25), the 48 MHz domain reaches 48.32 MHz (20 logic levels); logic
+  stays at 71 % and BSRAM at 25 / 46. Only the debug line still missed by 1.36 ns at 74.25 MHz: it
+  now takes its column two pixels ahead and registers it before looking up the character (same
+  picture in simulation), to be confirmed by the next build.
+
+| File | Origin |
+|---|---|
+| `src/lynx/lynx_48k.v`, `cpu.v`, `vram.v`, `UM6845R.v`, `wd1793.sv`, `lynx_tap.sv`, `lynx_wav.sv`, `t80sv/` | Lynx48_MiSTer (`cpu.v` and `lynx_48k.v`: WAIT_n input added; `lynx_48k.v`, `vram.v`, `UM6845R.v`: `video_48k` replaced by the HDMI renderer, which has its own read clock and gets the 6845 state) |
+| `src/lynx/lynx_machine.sv` | derived from Lynx48_MiSTer's `lynx_core.sv` (48K/96K, external memory, pause) |
+| `src/hdmi/`, `src/sdram/sdram.v`, `src/gowin_*`, `src/companion/vendor/`, `src/ws2812_status.sv`, `src/NanoLynx.cst` | NanoQL (MiSTeryNano, hdl-util/hdmi; `hdmi.sv`: variable line length, `tmds_channel.sv`: two stages) |
+| `src/companion/lynx_companion_sysctrl.sv`, `lynx_companion_osd.sv`, `src/lynx_boot_status.sv`, `src/lynx_rom_loader.sv`, `src/lynx_sd_arbiter.sv`, `src/lynx_hdmi.sv` | adapted from NanoQL |
+| `src/lynx_sdram.sv`, `src/lynx_tape_sd.sv`, `src/lynx_video_hdmi.sv`, `src/companion/lynx_companion_hid.sv`, `src/nanolynx_top.sv` | new |
+
+### Debugging on the board
+
+*Display › Debug: On* shows at the bottom of the picture, about 8 times a second:
+
+    M1 aaaa dd aaaa dd aaaa dd aaaa dd
+    PC xxxx  FL bbbbbbbb  VS xx  EV ssmmrrkk
+
+- `PC`: address of the last instruction fetched by the Z80 (if it no longer moves, the CPU is stuck);
+- `FL` (left to right): ESC pressed, 6845 active (DE seen), HDMI locked to the Lynx (in 720p 50 Hz),
+  WAIT_n stuck, pause, /INT active, model (2 bits);
+- `VS`: number of 6845 vertical syncs (must run at 50 a second);
+- `M1`: the first 4 instruction fetches after the Lynx's reset (address, byte); a 48K/96K ROM gives
+  `0000 F3 0001 3E 0003 D3 0005 C3`;
+- `EV`: counters cleared only by the FPGA configuration: internal resets (PLL, 1 at start-up), ROM
+  mounts by the BL616, menu resets, F9/F10 resets.
+
+A working Lynx 48K shows for example `FL 01100000` and a running `VS`.
+
+### Simulation
+
+Verilator 5 is enough (`brew install verilator`). Lynx48_MiSTer must be cloned next to NanoLynx for the
+ROM.
+
+```bash
+sh sim/lint.sh
+```
+
+```bash
+sh sim/run_boot.sh +frames=200 "+keys=PRINT 7-2~" +hdmi=1
+```
+
+```bash
+sh sim/run_tape_sd.sh
+```
+
+```bash
+sh sim/run_companion.sh
+```
+
+```bash
+sh sim/run_tape_info.sh
+```
+
+```bash
+sh sim/run_disk.sh
+```
+
+`run_boot.sh` goes the whole way: fake microSD → ROM loader → SDRAM controller → SDRAM model → Lynx →
+line-by-line HDMI renderer → pictures `sim/out/*.ppm` (the Lynx lines as the renderer reads them, and
+`hdmi_720p.ppm` with `+hdmi=1`). Options: `+model=0|1|2`, `+turbo=1`, `+frames=N`, `+keys=text`
+(`~` = RETURN), `+keystart=N`, `+wide=1`, `+vmode=0|1|2` (50 Hz Lynx, 60 Hz, 50 Hz std),
+`+locklog=N` (HDMI phase error of the first N Lynx frames), `+tap=file.tap` (tape played by
+`lynx_tap`, with `+tapturbo=1` for 4x; the position is shown every 20 frames). `+usb=text` types the text on a
+simulated AZERTY USB keyboard, through `lynx_companion_hid` (`|` = one-second pause, `+usbfast=1`:
+press and release sent together as the BL616 does).
+
+After a change to the menu `src/companion/nanolynx.xml`:
+
+```bash
+python3 tools/build_companion_config.py
+```
+
+### Roadmap
+
+- test `.WAV` tapes on the board;
+- `.TZX` images (tzxplayer);
+- Lynx 128K: 64 KiB video memory in BSRAM (the room the former frame buffer left), shared between the
+  models and read line by line by the HDMI renderer, RAM in SDRAM, `boot1.rom`;
+- real tape input on a pin of the board.
+
+### Credits
+
+- **Kyp**: the FPGA Lynx ([lynx](https://github.com/Kyp069/lynx), [lynx128](https://github.com/Kyp069/lynx128));
+- **Shaeon** (Carlos Palmero): the MiSTer merge, the ROM set and `make_roms.py`;
+- **alanswx** and the Lynx48_MiSTer contributors (rampa069, Yo_Me, JasonA, JimmyStones, Fernando
+  Mosquera…): the Lynx48_MiSTer core, `lynx_tap`, `lynx_wav`;
+- **Rodimus** and the T80 authors: t80sv; **Sorgelig**: UM6845R and WD1793;
+- **Jonathan Markland** (Jynx), **MAME** (camplynx): the hardware reference;
+- **NanoQL**: the Tang Nano 20K infrastructure; **Till Harbaum** (MiSTeryNano, FPGA Companion),
+  **Sameer Puri** (hdl-util/hdmi).
+
+### Licence
+
+GPL v3 (`LICENSE`), like Lynx48_MiSTer and NanoQL. `src/lynx/t80sv` keeps T80's BSD-style licence.
+No ROM is distributed with NanoLynx.

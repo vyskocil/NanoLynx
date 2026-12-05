@@ -1,0 +1,346 @@
+// Lynx picture to 1280x720 HDMI, drawn line by line from the Lynx video RAM.
+//
+// No frame buffer: as NanoQL's ql_video_scanout fetches each QL line from
+// memory, every HDMI line here reads its Lynx line from the video RAM itself
+// (port 1 of the two 16 KiB block RAMs, clocked at 74.25 MHz) into a two-line
+// buffer during the previous line's blanking, then scales it out.
+//
+// The addresses are the 6845's: at each Lynx frame start (first DE after a
+// VSYNC) the Lynx side captures MA (the start address the 6845 has just
+// latched from R12/R13) and R1/R6/R9; the HDMI frame then walks rows of R9+1
+// lines and R1 characters from there. Address of a character:
+// { MA[10:5], RA[1:0], MA[4:0] }, blue at { 0, A } and red at { 1, A } in
+// bank 2, green at { !altg, A } in bank 3 (Kyp's video_48k); a bank reads 00
+// while the CPU holds its /CASEN with CAS blanking on (vid_off).
+//
+// Rate: the Lynx frame is 48 x 314 characters of 0.75 MHz, 49.761 Hz, that is
+// exactly 1 492 128 clocks of 74.25 MHz (both clocks come from the board's
+// 27 MHz crystal). In the locked 50 Hz mode every HDMI frame lasts exactly
+// that: 750 lines of 1989 or 1990 clocks (378 long ones spread by a
+// Bresenham count), so the picture never slips against the Lynx. On top of
+// that the HDMI frame is kept in phase with the Lynx frame: each Lynx frame
+// start is timed on the HDMI raster, and the error is taken out over the next
+// lines by lengthening or shortening up to 2 clocks each (at most 1400 clocks
+// a frame, deadbeat: the whole error is gone one frame later). Locking from
+// any phase takes at most about 11 s after the Lynx starts; meanwhile, and in
+// the 60 Hz or standard 50 Hz modes, the picture is right but a CPU write can
+// tear across it at a moving place, as before. Lines differ only in their
+// front porch (hsync 449 clocks after the active area, back porch 218-223).
+//
+// Phase: the HDMI picture starts 2 HDMI lines after the Lynx's first line,
+// so each frame uses the start address the 6845 latched for it.
+//
+// Geometry: the whole 256 x 256 the Lynx video RAM can hold (the ROM shows
+// 252 lines, some programs the full 256); lines and characters the 6845 does
+// not display are black.
+//   Original: 256 x 256 -> 864 x 704 (x 27/8, x 11/4), the Lynx's picture
+//             shape (PAL square pixels are 7.375 MHz: 236:189, Lynx48_MiSTer)
+//   Wide:     256 x 256 -> 1024 x 704 (x 4, x 11/4)
+// Nearest-neighbour phase accumulators, as in NanoQL's ql_hdmi_window.
+//
+// x / y count exactly like hdmi.sv's cx / cy (same reset, same line_width),
+// so they can also position the OSD.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+module lynx_video_hdmi (
+    // Lynx side (48 MHz)
+    input  wire        clk_sys,
+    input  wire        lynx_de,      // 6845 display enable
+    input  wire        lynx_vsync,
+    input  wire [13:0] lynx_ma,
+    input  wire [19:0] lynx_regs,    // { R9, R6, R1 }
+    input  wire        lynx_altg,    // port 80h bits, synchronized here
+    input  wire [1:0]  lynx_off,     // { bank 3, bank 2 } dark
+
+    // HDMI side (74.25 MHz)
+    input  wire        clk_hdmi,
+    input  wire        reset,
+    input  wire [1:0]  video_mode,   // 0 50 Hz locked to the Lynx, 1 60 Hz, 2 50 Hz standard
+    input  wire        video_wide,   // synchronous to clk_hdmi
+    output reg  [13:0] vram_a2,      // video RAM port 1, read one clock later
+    input  wire [7:0]  vram_q2,
+    output reg  [13:0] vram_a3,
+    input  wire [7:0]  vram_q3,
+    output reg  [10:0] line_width,   // to hdmi.sv: clocks in the current line
+    output reg         locked,       // locked mode, phase error within 2 clocks
+    output reg  [10:0] x,
+    output reg  [9:0]  y,
+    output reg  [23:0] rgb
+);
+
+    //--- Lynx frame start ------------------------------------------------------------------------
+
+    reg        de_d = 1'b0, armed = 1'b0, snap_t = 1'b0;
+    reg [13:0] snap_ma = 14'd0;
+    reg [19:0] snap_regs = 20'd0;
+
+    always @(posedge clk_sys) begin
+        de_d <= lynx_de;
+        if (lynx_vsync)
+            armed <= 1'b1;
+        if (lynx_de && !de_d && armed) begin
+            armed <= 1'b0;
+            snap_ma <= lynx_ma;              // = { R12, R13 } latched for this frame
+            snap_regs <= lynx_regs;
+            snap_t <= ~snap_t;
+        end
+    end
+
+    // snap_* stay put for a whole Lynx frame after each toggle
+    reg [2:0]  snap_s = 3'd0;
+    reg [13:0] new_ma = 14'd0;
+    reg [19:0] new_regs = 20'd0;
+    reg [1:0]  altg_s = 2'd0, off2_s = 2'd0, off3_s = 2'd0;
+    wire       lynx_frame = snap_s[2] != snap_s[1];
+
+    always @(posedge clk_hdmi) begin
+        snap_s <= {snap_s[1:0], snap_t};
+        if (lynx_frame) begin
+            new_ma <= snap_ma;
+            new_regs <= snap_regs;
+        end
+        altg_s <= {altg_s[0], lynx_altg};
+        off2_s <= {off2_s[0], lynx_off[0]};
+        off3_s <= {off3_s[0], lynx_off[1]};
+    end
+
+    //--- HDMI raster -----------------------------------------------------------------------------
+
+    localparam [9:0]  FRAME_H   = 10'd750;
+    localparam [20:0] LYNX_FRAME = 21'd1492128;  // 964 608 clocks of 48 MHz in 74.25 MHz clocks
+    localparam [20:0] HALF_FRAME = 21'd746064;
+    localparam [20:0] TARGET     = 21'd11937;    // HDMI line 6 when the Lynx frame starts
+    localparam [9:0]  LONG_LINES = 10'd378;      // 1 492 128 = 750 x 1989 + 378
+
+    wire        lock_mode = video_mode == 2'd0;
+    wire [10:0] std_w     = (video_mode == 2'd1) ? 11'd1650 : 11'd1980;   // VIC 4 / VIC 19
+    wire        last_px   = x >= line_width - 11'd1;
+    wire [9:0]  next_y    = (y == FRAME_H - 10'd1) ? 10'd0 : y + 10'd1;
+
+    reg  [20:0] fpos;                  // clocks since this HDMI frame started
+    reg  [9:0]  bres;
+    reg  signed [11:0] pending;        // clocks still to add (+) or remove (-)
+
+    wire signed [2:0] step = (pending >= 12'sd2) ? 3'sd2 : (pending == 12'sd1) ? 3'sd1 :
+                             (pending <= -12'sd2) ? -3'sd2 : (pending == -12'sd1) ? -3'sd1 : 3'sd0;
+    wire [9:0]  acc_in   = (next_y == 10'd0) ? 10'd0 : bres;
+    wire [10:0] acc_sum  = {1'b0, acc_in} + {1'b0, LONG_LINES};
+    wire        long_ln  = acc_sum >= 11'd750;
+
+    // phase error, wrapped to -1/2 .. +1/2 frame: > 0 when the HDMI raster is ahead.
+    // Three register stages keep the 74.25 MHz paths short; the raster does not care.
+    reg               ev1 = 1'b0, ev2 = 1'b0;
+    reg signed [22:0] err0, err;
+    always @(posedge clk_hdmi) begin
+        ev1 <= lynx_frame;
+        ev2 <= ev1;
+        err0 <= $signed({2'b00, fpos}) - $signed({2'b00, TARGET});
+        err <= (err0 > $signed({2'b00, HALF_FRAME})) ? err0 - $signed({2'b00, LYNX_FRAME}) :
+               (err0 < -$signed({2'b00, HALF_FRAME})) ? err0 + $signed({2'b00, LYNX_FRAME}) : err0;
+    end
+    wire        in_band    = (err >= -23'sd2) && (err <= 23'sd2);
+    wire signed [11:0] correction = (err > 23'sd1400) ? 12'sd1400 : (err < -23'sd1400) ? -12'sd1400 : err[11:0];
+
+    always @(posedge clk_hdmi) begin
+        if (reset) begin
+            x <= 11'd0;
+            y <= 10'd0;
+            fpos <= 21'd0;
+            bres <= 10'd0;
+            pending <= 12'sd0;
+            locked <= 1'b0;
+            line_width <= std_w;
+        end else begin
+            if (last_px) begin
+                x <= 11'd0;
+                y <= next_y;
+                fpos <= (next_y == 10'd0) ? 21'd0 : fpos + 21'd1;
+                if (lock_mode) begin
+                    bres <= long_ln ? acc_sum[9:0] - 10'd750 : acc_sum[9:0];
+                    line_width <= 11'd1989 + {10'd0, long_ln} + {{8{step[2]}}, step};
+                    pending <= pending - {{9{step[2]}}, step};
+                end else begin
+                    line_width <= std_w;
+                    pending <= 12'sd0;
+                end
+            end else begin
+                x <= x + 11'd1;
+                fpos <= fpos + 21'd1;
+            end
+
+            if (!lock_mode)
+                locked <= 1'b0;
+            else if (ev2) begin
+                locked <= in_band;
+                pending <= in_band ? 12'sd0 : correction;
+            end
+        end
+    end
+
+    //--- line fetch ------------------------------------------------------------------------------
+    // During line y the next line's Lynx line is read into the other half of the line buffer:
+    // 32 characters, two clocks each (blue + green, then red).
+
+    localparam [9:0]  WIN_TOP = 10'd8;
+    localparam [9:0]  WIN_H   = 10'd704;      // 256 * 11 / 4
+    localparam [10:0] FETCH_X = 11'd1200;     // after the window, before the shortest line ends
+
+    wire next_in_v = (next_y >= WIN_TOP) && (next_y < WIN_TOP + WIN_H);
+
+    reg  [3:0]  phase_y;
+    reg  [8:0]  src_y;                        // Lynx line of the fetched HDMI line
+    reg  [8:0]  row;                          // 6845 character row of src_y
+    reg  [4:0]  ra;                           // line in the row
+    reg  [13:0] row_ma;                       // MA of the row's first character
+    reg  [7:0]  r1;
+    reg  [6:0]  r6;
+    reg  [4:0]  r9;
+    wire [4:0]  sum_y = {1'b0, phase_y} + 5'd4;
+
+    reg         fetch_go, fetching;
+    reg  [5:0]  fcount;
+    reg         fbank;
+    reg  [1:0]  line_ok;                      // per buffer half: a displayed Lynx line
+    reg         fetch_ok;
+
+    wire [4:0]  fcol  = fcount[5:1];
+    wire [13:0] col_ma = row_ma + {9'd0, fcol};
+    wire [12:0] col_a  = {col_ma[10:5], ra[1:0], col_ma[4:0]};
+
+    always @(posedge clk_hdmi) begin
+        if (reset) begin
+            phase_y <= 4'd0;
+            src_y <= 9'd0;
+            row <= 9'd0;
+            ra <= 5'd0;
+            row_ma <= 14'd0;
+            r1 <= 8'd0;
+            r6 <= 7'd0;
+            r9 <= 5'd0;
+            fetch_go <= 1'b0;
+            fetching <= 1'b0;
+            fcount <= 6'd0;
+            fbank <= 1'b0;
+            line_ok <= 2'b00;
+            fetch_ok <= 1'b0;
+        end else begin
+            fetch_go <= 1'b0;
+            if (x == FETCH_X) begin
+                fbank <= next_y[0];
+                if (next_y == WIN_TOP) begin
+                    phase_y <= 4'd0;
+                    src_y <= 9'd0;
+                    row <= 9'd0;
+                    ra <= 5'd0;
+                    row_ma <= new_ma;
+                    {r9, r6, r1} <= new_regs;
+                    fetch_go <= 1'b1;
+                end else if (next_in_v) begin
+                    if (sum_y >= 5'd11) begin
+                        phase_y <= sum_y[3:0] - 4'd11;
+                        src_y <= src_y + 9'd1;
+                        if (ra >= r9) begin
+                            ra <= 5'd0;
+                            row <= row + 9'd1;
+                            row_ma <= row_ma + {6'd0, r1};
+                        end else
+                            ra <= ra + 5'd1;
+                    end else
+                        phase_y <= sum_y[3:0];
+                    fetch_go <= 1'b1;
+                end else
+                    line_ok[next_y[0]] <= 1'b0;
+            end
+
+            if (fetch_go) begin
+                fetching <= 1'b1;
+                fcount <= 6'd0;
+                fetch_ok <= !src_y[8] && (row < {2'b00, r6});
+                line_ok[fbank] <= !src_y[8] && (row < {2'b00, r6});
+            end else if (fetching) begin
+                fcount <= fcount + 6'd1;
+                if (fcount == 6'd63)
+                    fetching <= 1'b0;
+            end
+        end
+    end
+
+    // address stage, then a tag pipeline matching the block RAM's one-clock read
+    reg [1:0] t1_v = 2'b00, t2_v = 2'b00;     // { valid, phase }
+    reg [4:0] t1_col, t2_col;
+    reg       t1_in, t2_in;                   // character inside R1
+    reg [7:0] blue_t, green_t;
+    reg [23:0] line_buf [0:63];               // { red, green, blue } bytes, 2 x 32 characters
+    reg       wr_bank;
+
+    always @(posedge clk_hdmi) begin
+        if (fetching) begin
+            vram_a2 <= {fcount[0], col_a};              // 0 blue, then 1 red
+            if (!fcount[0])
+                vram_a3 <= {~altg_s[1], col_a};         // green, or alt green
+        end
+        t1_v <= {fetching, fcount[0]};
+        t1_col <= fcol;
+        t1_in <= fetch_ok && ({3'd0, fcol} < r1);
+        t2_v <= t1_v;
+        t2_col <= t1_col;
+        t2_in <= t1_in;
+        if (fetch_go)
+            wr_bank <= fbank;
+
+        if (t2_v == 2'b10) begin
+            blue_t <= off2_s[1] ? 8'h00 : vram_q2;
+            green_t <= off3_s[1] ? 8'h00 : vram_q3;
+        end
+        if (t2_v == 2'b11)
+            line_buf[{wr_bank, t2_col}] <= t2_in ? {off2_s[1] ? 8'h00 : vram_q2, green_t, blue_t}
+                                                  : 24'h000000;
+    end
+
+    //--- scaler ----------------------------------------------------------------------------------
+
+    wire [10:0] win_left = video_wide ? 11'd128 : 11'd208;
+    wire [10:0] win_w    = video_wide ? 11'd1024 : 11'd864;
+    wire [5:0]  h_den    = video_wide ? 6'd32 : 6'd27;   // step 8 / h_den
+
+    wire in_h = (x >= win_left) && (x < win_left + win_w);
+    wire in_v = (y >= WIN_TOP) && (y < WIN_TOP + WIN_H);
+
+    reg  [5:0] phase_x;
+    reg  [7:0] src_x;
+    reg        area;
+    wire [6:0] sum_x = {1'b0, phase_x} + 7'd8;
+
+    always @(posedge clk_hdmi) begin
+        if (reset) begin
+            phase_x <= 6'd0;
+            src_x <= 8'd0;
+            area <= 1'b0;
+        end else begin
+            area <= in_h && in_v && line_ok[y[0]];
+            if (x == win_left) begin
+                phase_x <= 6'd0;
+                src_x <= 8'd0;
+            end else if (in_h) begin
+                if (sum_x >= {1'b0, h_den}) begin
+                    phase_x <= sum_x[5:0] - h_den;
+                    src_x <= src_x + 8'd1;
+                end else
+                    phase_x <= sum_x[5:0];
+            end
+        end
+    end
+
+    // same latency as the former frame buffer: rgb three clocks after x / y
+    reg [23:0] word;
+    reg [2:0]  bit_q;
+    reg        area_q;
+    always @(posedge clk_hdmi) begin
+        word <= line_buf[{y[0], src_x[7:3]}];
+        bit_q <= ~src_x[2:0];                         // bit 7 first, as video_48k shifted out
+        area_q <= area;
+        rgb <= area_q ? {{8{word[16 + bit_q]}}, {8{word[8 + bit_q]}}, {8{word[bit_q]}}}
+                      : 24'h000000;
+    end
+
+endmodule
