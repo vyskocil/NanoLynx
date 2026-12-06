@@ -35,6 +35,19 @@ IO_PORT "tmds_d_p[1]" PULL_MODE=NONE DRIVE=8;
 IO_LOC "tmds_d_p[2]" 39,40;
 IO_PORT "tmds_d_p[2]" PULL_MODE=NONE DRIVE=8;
 
+// SCART RGB (lynx_scart), left header pins 8 to 12 (also on the 40-pin LCD connector: leave
+// the LCD unplugged). 270 ohm to SCART 15 / 11 / 7, 680 ohm to 20, sound through 2.2k / 1k / 10 nF
+// and 10 uF to 2 and 6. About 10 mA each into the TV's 75 ohm.
+IO_LOC "scart_r" 27;
+IO_PORT "scart_r" PULL_MODE=NONE DRIVE=16 IO_TYPE=LVCMOS33 BANK_VCCIO=3.3;
+IO_LOC "scart_g" 28;
+IO_PORT "scart_g" PULL_MODE=NONE DRIVE=16 IO_TYPE=LVCMOS33 BANK_VCCIO=3.3;
+IO_LOC "scart_b" 25;
+IO_PORT "scart_b" PULL_MODE=NONE DRIVE=16 IO_TYPE=LVCMOS33 BANK_VCCIO=3.3;
+IO_LOC "scart_csync_n" 26;
+IO_PORT "scart_csync_n" PULL_MODE=NONE DRIVE=16 IO_TYPE=LVCMOS33 BANK_VCCIO=3.3;
+IO_LOC "scart_audio" 29;
+IO_PORT "scart_audio" PULL_MODE=NONE DRIVE=8 IO_TYPE=LVCMOS33 BANK_VCCIO=3.3;
 // Internal FPGA Companion SPI link to the on-board BL616 (3921/3923).
 IO_LOC "spi_csn" 86;
 IO_PORT "spi_csn" PULL_MODE=UP IO_TYPE=LVCMOS33;

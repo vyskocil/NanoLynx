@@ -24,6 +24,14 @@ module nanolynx_top (
     output wire [2:0]  tmds_d_n,
     output wire [2:0]  tmds_d_p,
 
+    // SCART RGB, 15.6 kHz (lynx_scart): 270 ohm to the R / G / B inputs, 680 ohm to pin 20,
+    // sound through an RC filter
+    output wire        scart_r,
+    output wire        scart_g,
+    output wire        scart_b,
+    output wire        scart_csync_n,
+    output wire        scart_audio,
+
     // SPI link to the on-board BL616 (FPGA Companion)
     input  wire        spi_sclk,
     input  wire        spi_csn,
@@ -553,6 +561,7 @@ module nanolynx_top (
     wire       ce_pix, lynx_hs, lynx_vs, lynx_hblank, lynx_vblank;
     wire       vid_de, vid_altg;
     wire [13:0] vid_ma, vid_a2, vid_a3;
+    wire [4:0]  vid_ra;
     wire [14:0] vid_a4;
     wire        vid_m128;
     wire [19:0] vid_regs;
@@ -607,6 +616,7 @@ module nanolynx_top (
         .VBlank      (lynx_vblank),
         .vid_de      (vid_de),
         .vid_ma      (vid_ma),
+        .vid_ra      (vid_ra),
         .vid_regs    (vid_regs),
         .vid_altg    (vid_altg),
         .vid_off     (vid_off),
@@ -734,6 +744,15 @@ module nanolynx_top (
     wire        hdmi_locked, hdmi_m128;
     wire [23:0] lynx_rgb, boot_rgb, text_rgb, debug_rgb, osd_rgb;
 
+    // SCART line requests and reads, between lynx_scart and lynx_video_hdmi (clk_sys)
+    wire        crt_t, crt_m128, crt_bank, osd_shown;
+    wire [13:0] crt_ma;
+    wire [4:0]  crt_ra;
+    wire [7:0]  crt_r1, osd_crt_byte;
+    wire [6:0]  crt_raddr;
+    wire [23:0] crt_q;
+    wire [9:0]  osd_crt_addr;
+
     lynx_video_hdmi video (
         .clk_sys   (clk_sys),
         .lynx_de   (vid_de),
@@ -758,7 +777,44 @@ module nanolynx_top (
         .frame_m128(hdmi_m128),
         .x         (hdmi_x),
         .y         (hdmi_y),
-        .rgb       (lynx_rgb)
+        .rgb       (lynx_rgb),
+        .crt_t     (crt_t),
+        .crt_ma    (crt_ma),
+        .crt_ra    (crt_ra),
+        .crt_r1    (crt_r1),
+        .crt_m128  (crt_m128),
+        .crt_bank  (crt_bank),
+        .crt_raddr (crt_raddr),
+        .crt_q     (crt_q)
+    );
+
+    lynx_scart scart (
+        .clk          (clk_sys),
+        .hs           (lynx_hs),
+        .vs           (lynx_vs),
+        .de           (vid_de),
+        .ma           (vid_ma),
+        .ra           (vid_ra),
+        .r1           (vid_regs[7:0]),
+        .m128         (vid_m128),
+        .crt_t        (crt_t),
+        .crt_ma       (crt_ma),
+        .crt_ra       (crt_ra),
+        .crt_r1       (crt_r1),
+        .crt_m128     (crt_m128),
+        .crt_bank     (crt_bank),
+        .crt_raddr    (crt_raddr),
+        .crt_q        (crt_q),
+        .osd_on       (osd_shown),
+        .osd_addr     (osd_crt_addr),
+        .osd_byte     (osd_crt_byte),
+        .sound        (lynx_reset ? 6'd32 : sound),
+        .tape_sound   (cfg_tape_audio && motor && tape_in),
+        .scart_r      (scart_r),
+        .scart_g      (scart_g),
+        .scart_b      (scart_b),
+        .scart_csync_n(scart_csync_n),
+        .scart_audio  (scart_audio)
     );
 
     lynx_boot_status boot_status_display (
@@ -805,7 +861,10 @@ module nanolynx_top (
         .x(hdmi_x),
         .y(hdmi_y),
         .rgb_in(debug_rgb),
-        .rgb_out(osd_rgb)
+        .rgb_out(osd_rgb),
+        .shown(osd_shown),
+        .crt_addr(osd_crt_addr),
+        .crt_byte(osd_crt_byte)
     );
 
     lynx_hdmi #(
@@ -847,6 +906,6 @@ module nanolynx_top (
     assign leds_n[4] = ~fdc_busy;
     assign leds_n[5] = ~rom_failed;
 
-    wire unused = &{1'b0, mcu_link_strobe, companion_config_seen, rom_missing, ce_pix, lynx_hs, lynx_hblank, lynx_vblank};
+    wire unused = &{1'b0, mcu_link_strobe, companion_config_seen, rom_missing, ce_pix, lynx_hblank, lynx_vblank};
 
 endmodule

@@ -11,7 +11,11 @@ module lynx_companion_osd (
     input  wire [10:0] x,
     input  wire [9:0]  y,
     input  wire [23:0] rgb_in,
-    output wire [23:0] rgb_out
+    output wire [23:0] rgb_out,
+    // second reader for lynx_scart (clk_bus): the menu on and its bytes, one clock later
+    output wire        shown,
+    input  wire [9:0]  crt_addr,
+    output reg  [7:0]  crt_byte
 );
 
     localparam [10:0] OSD_X = 11'd512;
@@ -55,6 +59,10 @@ module lynx_companion_osd (
             end
         end
     end
+
+    assign shown = enabled;
+    always @(posedge clk_bus)
+        crt_byte <= buffer[crt_addr];
 
     wire panel = (x >= OSD_X - BORDER) &&
                  (x < OSD_X + OSD_W + BORDER) &&

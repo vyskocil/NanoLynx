@@ -29,6 +29,7 @@ Shaeon, maintenu par alanswx).
 | Timing CPU | Z80 à 4 MHz (48K, 96K) ou 6 MHz (128K) sans état d'attente (vérifié en simulation) malgré la ROM et la RAM en SDRAM |
 | Vidéo | jusqu'à 256 x 256 (128K : 512 x 256 ; 252 lignes pour la ROM, 256 pour certains jeux) → HDMI 1280 x 720 à 50 ou 60 Hz, dessiné ligne par ligne depuis la mémoire vidéo ; en 50 Hz, l'image HDMI suit exactement celle du Lynx (49,76 Hz, 128K : 50,08 Hz) |
 | Son | DAC 6 bits du Lynx (+ signal cassette en option) sur l'audio HDMI |
+| Péritel | RVB 15 kHz du 6845, 8 couleurs, synchro composite et son, sur 5 broches avec quelques résistances (identique au HDMI en simulation, compilé, pas encore essayé sur une télé) |
 | Cassette | `.TAP` et `.WAV` lus directement depuis la microSD, moteur piloté par le Lynx, turbo 4x |
 | Disquette | `.LDF` (WD1793, 96K et 128K) |
 | Clavier / joysticks | USB via le BL616, QWERTY ou AZERTY ; clavier de l'ordinateur par NanoLynx Assistant ; deux joysticks USB |
@@ -45,7 +46,7 @@ la place libérée par le rendu ligne par ligne.
 
 - Sipeed Tang Nano 20K (révision 3921 ou 3923) ;
 - carte microSD FAT32 (MBR) ou exFAT ;
-- écran HDMI ;
+- écran HDMI, ou télé Péritel RVB avec le petit circuit décrit plus bas ;
 - clavier USB (par un hub ou adaptateur OTG sur le port USB-C), joysticks USB facultatifs.
 
 ### Installation
@@ -108,6 +109,53 @@ firmware : seul le bitstream du FPGA change d'une machine à l'autre. L'envoi da
 firmware BL616 de NanoQL v0.3.10 ou plus récent (à installer avec l'Assistant NanoQL) ; les fichiers
 envoyés avant dans `NanoQL/Drive1/Lynx` peuvent être déplacés dans `Lynx/Tapes` et `Lynx/Disks` avec
 la carte dans l'ordinateur.
+
+### Sortie Péritel (RVB 15 kHz)
+
+En plus du HDMI, NanoLynx sort l'image du Lynx telle que le Lynx la donnait à une télé : 15,6 kHz,
+312 ou 314 lignes, 50 Hz, 8 couleurs (1 bit par couleur), avec le son. Il n'y a aucune conversion :
+`lynx_scart` suit les synchros du 6845 et affiche chaque ligne une ligne plus tard, lue dans la mémoire
+vidéo par `lynx_video_hdmi` pendant le temps libre de la ligne HDMI. Le menu F12 s'affiche en blanc sur
+bleu dans un cadre cyan ; l'écran de démarrage, la ligne cassette et la ligne de mise au point restent
+propres au HDMI. Les deux sorties marchent en même temps.
+
+Le circuit tient en quelques résistances, sur les broches 8 à 12 du connecteur de gauche (en partant
+du haut, côté USB-C ; elles vont aussi au connecteur d'écran LCD de 40 broches, à laisser vide). Le
+dessous de la carte porte le numéro de chaque broche :
+[photo du dessous](images/Tang%20Nano%2020K%20back.jpg), [du dessus](images/Tang%20Nano%2020K%20front.jpg).
+
+| Tang Nano 20K | Montage | Péritel |
+|---|---|---|
+| 27 | 270 Ω | 15 (rouge) |
+| 28 | 270 Ω | 11 (vert) |
+| 25 | 270 Ω | 7 (bleu) |
+| 26 | 680 Ω | 20 (synchro composite) |
+| 3V3 | 100 Ω | 16 (commutation RVB) |
+| 29 | 2,2 kΩ, puis 1 kΩ et 10 nF vers la masse, puis 10 µF (+ côté carte) | 2 et 6 (son) |
+| GND | | 4, 5, 9, 13, 17, 18, 21 |
+| 12 V (facultatif) | 1 kΩ | 8 (commutation AV 4:3) |
+
+```
+broche 27 ──[ 270 Ω ]────────────────────► 15  rouge
+broche 28 ──[ 270 Ω ]────────────────────► 11  vert
+broche 25 ──[ 270 Ω ]────────────────────►  7  bleu
+broche 26 ──[ 680 Ω ]────────────────────► 20  synchro
+      3V3 ──[ 100 Ω ]────────────────────► 16  RVB
+broche 29 ──[ 2,2 kΩ ]──┬──[ 10 µF + ]──┬─►  2  son droit
+                  [1 kΩ] ║ [10 nF]      └─►  6  son gauche
+                        GND
+      GND ───────────────────────────────► 4, 5, 9, 13, 17, 18, 21
+```
+
+- Dans la télé, chaque entrée vidéo fait 75 Ω : 270 Ω donnent 0,7 V par couleur, 680 Ω donnent les
+  0,3 V de la synchro (active à 0, HSYNC et VSYNC du 6845 combinées), 100 Ω donnent 1,4 V sur la broche
+  16, qui fait prendre le RVB à la télé (sans elle, image noir et blanc).
+- Le son sort en sigma-delta à 48 MHz : le filtre 2,2 kΩ / 1 kΩ / 10 nF (environ 23 kHz) le lisse et
+  le ramène à environ 1 V crête à crête ; le 10 µF enlève le continu.
+- La broche 8 demande 9,5 à 12 V pour que la télé bascule seule sur la prise (un petit élévateur
+  5 → 12 V suffit) ; sans elle, choisir l'entrée AV à la télécommande. Ne jamais relier ce 12 V à une
+  broche de la carte.
+- La télé doit accepter le RVB sur sa prise Péritel (souvent seulement la première, AV1).
 
 ### Menu (F12)
 
@@ -257,6 +305,7 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
                   VRAM BSRAM 16 + 16 + 32 Kio
                   │ état du 6845 ; port de lecture de la VRAM à 74,25 MHz
    lynx_video_hdmi : chaque ligne HDMI lue dans la VRAM → 720p mis à l'échelle, verrouillé sur le Lynx
+                  │  (et chaque ligne du 6845 pour lynx_scart → Péritel RVB 15 kHz + son sigma-delta)
                   │
    OSD companion → lynx_hdmi (TMDS + audio 48 kHz)
 ```
@@ -299,9 +348,9 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
 
   | Ressource | Utilisation |
   |---|---:|
-  | Logique | 15 097 / 20 736 (73 %) |
-  | Registres | 6 149 / 15 915 (39 %) |
-  | BSRAM | 41 / 46 (90 %) |
+  | Logique | 15 548 / 20 736 (75 %) |
+  | Registres | 6 380 / 15 915 (40 %) |
+  | BSRAM | 43 / 46 (93 %) |
   | rPLL | 2 / 2 |
 
   Compilation du 5 décembre 2026, avec la vidéo ligne par ligne. Le rendu HDMI n'utilise que 342 LUT,
@@ -325,9 +374,12 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
   avant de chercher le caractère (image identique en simulation). Compilation du 5 décembre, 17 h 21 :
   aucun chemin en échec ; 49,83 MHz pour le domaine à 48 MHz (19 niveaux de logique), 77,0 MHz pour
   le domaine HDMI à 74,25 MHz, pire marge +0,49 ns. Avec le Lynx 128K (compilation du 5 décembre,
-  18 h 53 ; chiffres du tableau) : aucun chemin en échec ; 51,13 MHz pour le domaine à 48 MHz,
-  74,71 MHz pour le domaine HDMI (pire marge +0,08 ns, de la longueur de ligne variable vers les
-  paquets audio de `hdmi.sv`). Sa mémoire vidéo ajoute 16 blocs BSRAM.
+  18 h 53) : aucun chemin en échec ; 51,13 MHz pour le domaine à 48 MHz, 74,71 MHz pour le domaine
+  HDMI (pire marge +0,08 ns, de la longueur de ligne variable vers les paquets audio de `hdmi.sv`).
+  Sa mémoire vidéo ajoute 16 blocs BSRAM. Avec la sortie Péritel (compilation du 6 décembre, 12 h 34 ;
+  chiffres du tableau) : aucun chemin en échec, 49,65 MHz pour le domaine à 48 MHz, 78,03 MHz pour le
+  domaine HDMI (pire marge +0,65 ns) ; elle ajoute environ 450 cellules logiques et 2 blocs BSRAM (le tampon de
+  ligne Péritel et la seconde copie du menu F12).
 
 | Fichier | Origine |
 |---|---|
@@ -387,7 +439,8 @@ sh sim/run_disk.sh
 
 `run_boot.sh` fait tout le chemin : fausse microSD → chargeur ROM → contrôleur SDRAM → modèle de SDRAM
 → Lynx → rendu HDMI ligne par ligne → images `sim/out/*.ppm` (les lignes du Lynx telles que le rendu
-les lit, et `hdmi_720p.ppm` avec `+hdmi=1`). Options : `+model=0|1|2`, `+turbo=1`, `+frames=N`,
+les lit, `*_scart.ppm` pour la sortie Péritel telle que ses broches la donnent, comparée au HDMI à
+chaque image, et `hdmi_720p.ppm` avec `+hdmi=1`). Options : `+model=0|1|2|3`, `+turbo=1`, `+frames=N`,
 `+keys=texte` (`~` = RETURN), `+keystart=N`, `+wide=1`, `+vmode=0|1|2` (50 Hz Lynx, 60 Hz,
 50 Hz std), `+locklog=N` (erreur de phase HDMI des N premières images du Lynx), `+tap=fichier.tap` (cassette lue
 par `lynx_tap`, avec `+tapturbo=1` pour le 4x ; la position s'affiche toutes les 20 images).
@@ -402,6 +455,7 @@ python3 tools/build_companion_config.py
 
 ### Feuille de route
 
+- essai sur carte de la sortie Péritel ;
 - essai sur carte des cassettes `.WAV` ;
 - images `.TZX` (tzxplayer) ;
 - essai sur carte des cassettes et disquettes du Lynx 128K ;
@@ -450,6 +504,7 @@ maintained by alanswx).
 | CPU timing | Z80 at 4 MHz (48K, 96K) or 6 MHz (128K) without wait states (verified in simulation) despite ROM and RAM in SDRAM |
 | Video | up to 256 x 256 (128K: 512 x 256; 252 lines for the ROM, 256 for some games) → HDMI 1280 x 720 at 50 or 60 Hz, drawn line by line from the video memory; at 50 Hz, the HDMI picture follows the Lynx's exactly (49.76 Hz, 128K: 50.08 Hz) |
 | Sound | the Lynx's 6-bit DAC (+ tape signal as an option) on HDMI audio |
+| SCART | the 6845's 15 kHz RGB, 8 colours, composite sync and sound, on 5 pins with a few resistors (same as HDMI in simulation, built, not yet tried on a TV) |
 | Tape | `.TAP` and `.WAV` read straight from the microSD, motor driven by the Lynx, 4x turbo |
 | Disk | `.LDF` (WD1793, 96K and 128K) |
 | Keyboard / joysticks | USB through the BL616, QWERTY or AZERTY; the computer's keyboard through NanoLynx Assistant; two USB joysticks |
@@ -466,7 +521,7 @@ line-by-line renderer freed.
 
 - Sipeed Tang Nano 20K (revision 3921 or 3923);
 - FAT32 (MBR) or exFAT microSD card;
-- HDMI display;
+- HDMI display, or an RGB SCART TV with the small circuit described below;
 - USB keyboard (through a hub or OTG adapter on the USB-C port), optional USB joysticks.
 
 ### Installation
@@ -527,6 +582,51 @@ line-by-line renderer freed.
 firmware: only the FPGA bitstream changes from one machine to the other. Sending to `Lynx/` needs the
 BL616 firmware of NanoQL v0.3.10 or later (installed with NanoQL Assistant); files sent earlier to
 `NanoQL/Drive1/Lynx` can be moved to `Lynx/Tapes` and `Lynx/Disks` with the card in the computer.
+
+### SCART output (15 kHz RGB)
+
+Besides HDMI, NanoLynx outputs the Lynx picture as the Lynx gave it to a TV: 15.6 kHz, 312 or 314
+lines, 50 Hz, 8 colours (1 bit a colour), with the sound. There is no conversion: `lynx_scart` follows
+the 6845's syncs and shows each line one line later, read from the video RAM by `lynx_video_hdmi` in
+the free time of the HDMI line. The F12 menu shows white on blue in a cyan frame; the start screen, the
+tape line and the debug line stay HDMI only. Both outputs work at the same time.
+
+The circuit is a few resistors, on pins 8 to 12 of the left header (counting from the top, USB-C
+end; they also go to the 40-pin LCD connector, to be left empty). The underside of the board shows
+each pin's number: [back photo](images/Tang%20Nano%2020K%20back.jpg),
+[front](images/Tang%20Nano%2020K%20front.jpg).
+
+| Tang Nano 20K | Through | SCART |
+|---|---|---|
+| 27 | 270 Ω | 15 (red) |
+| 28 | 270 Ω | 11 (green) |
+| 25 | 270 Ω | 7 (blue) |
+| 26 | 680 Ω | 20 (composite sync) |
+| 3V3 | 100 Ω | 16 (RGB switching) |
+| 29 | 2.2 kΩ, then 1 kΩ and 10 nF to ground, then 10 µF (+ on the board side) | 2 and 6 (sound) |
+| GND | | 4, 5, 9, 13, 17, 18, 21 |
+| 12 V (optional) | 1 kΩ | 8 (AV switching, 4:3) |
+
+```
+pin 27 ──[ 270 Ω ]──────────────────────► 15  red
+pin 28 ──[ 270 Ω ]──────────────────────► 11  green
+pin 25 ──[ 270 Ω ]──────────────────────►  7  blue
+pin 26 ──[ 680 Ω ]──────────────────────► 20  sync
+   3V3 ──[ 100 Ω ]──────────────────────► 16  RGB
+pin 29 ──[ 2.2 kΩ ]──┬──[ 10 µF + ]──┬──►  2  sound right
+               [1 kΩ] ║ [10 nF]      └──►  6  sound left
+                     GND
+   GND ─────────────────────────────────► 4, 5, 9, 13, 17, 18, 21
+```
+
+- Each TV video input is 75 Ω: 270 Ω give 0.7 V a colour, 680 Ω the 0.3 V of the sync (active low,
+  the 6845's HSYNC and VSYNC combined), 100 Ω give 1.4 V on pin 16, which makes the TV take the RGB
+  (without it, a black and white picture).
+- The sound is a 48 MHz sigma-delta: the 2.2 kΩ / 1 kΩ / 10 nF filter (about 23 kHz) smooths it and
+  brings it to about 1 V peak to peak; the 10 µF removes the DC.
+- Pin 8 needs 9.5 to 12 V for the TV to switch to the socket by itself (a small 5 → 12 V boost module
+  does it); without it, choose the AV input on the remote. Never connect that 12 V to a board pin.
+- The TV must take RGB on its SCART socket (often only the first one, AV1).
 
 ### Menu (F12)
 
@@ -673,6 +773,7 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
                  BSRAM VRAM 16 + 16 + 32 KiB
                   │ 6845 state; VRAM read port at 74.25 MHz
    lynx_video_hdmi: each HDMI line read from the VRAM → scaled 720p, locked to the Lynx
+                  │  (and each 6845 line for lynx_scart → 15 kHz RGB SCART + sigma-delta sound)
                   │
    companion OSD → lynx_hdmi (TMDS + 48 kHz audio)
 ```
@@ -714,9 +815,9 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
 
   | Resource | Use |
   |---|---:|
-  | Logic | 15,097 / 20,736 (73 %) |
-  | Registers | 6,149 / 15,915 (39 %) |
-  | BSRAM | 41 / 46 (90 %) |
+  | Logic | 15,548 / 20,736 (75 %) |
+  | Registers | 6,380 / 15,915 (40 %) |
+  | BSRAM | 43 / 46 (93 %) |
   | rPLL | 2 / 2 |
 
   Build of 5 December 2026, with the line-by-line video. The HDMI renderer uses only 342 LUTs,
@@ -738,9 +839,12 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
   now takes its column two pixels ahead and registers it before looking up the character (same
   picture in simulation). Build of 5 December, 17:21: no failing path; 49.83 MHz for the 48 MHz
   domain (19 logic levels), 77.0 MHz for the 74.25 MHz HDMI domain, worst slack +0.49 ns. With the
-  Lynx 128K (build of 5 December, 18:53; figures in the table): no failing path; 51.13 MHz for the
-  48 MHz domain, 74.71 MHz for the HDMI domain (worst slack +0.08 ns, from the variable line length to
-  `hdmi.sv`'s audio packets). Its video memory adds 16 BSRAM blocks.
+  Lynx 128K (build of 5 December, 18:53): no failing path; 51.13 MHz for the 48 MHz domain,
+  74.71 MHz for the HDMI domain (worst slack +0.08 ns, from the variable line length to `hdmi.sv`'s
+  audio packets). Its video memory adds 16 BSRAM blocks. With the SCART output (build of 6 December,
+  12:34; figures in the table): no failing path, 49.65 MHz for the 48 MHz domain, 78.03 MHz for the
+  HDMI domain (worst slack +0.65 ns); it adds about 450 logic cells and 2 BSRAM blocks (the SCART line
+  buffer and the F12 menu's second copy).
 
 | File | Origin |
 |---|---|
@@ -800,7 +904,8 @@ sh sim/run_disk.sh
 
 `run_boot.sh` goes the whole way: fake microSD → ROM loader → SDRAM controller → SDRAM model → Lynx →
 line-by-line HDMI renderer → pictures `sim/out/*.ppm` (the Lynx lines as the renderer reads them, and
-`hdmi_720p.ppm` with `+hdmi=1`). Options: `+model=0|1|2`, `+turbo=1`, `+frames=N`, `+keys=text`
+`*_scart.ppm` for the SCART output as its pins give it, compared with HDMI at each frame, and
+`hdmi_720p.ppm` with `+hdmi=1`). Options: `+model=0|1|2|3`, `+turbo=1`, `+frames=N`, `+keys=text`
 (`~` = RETURN), `+keystart=N`, `+wide=1`, `+vmode=0|1|2` (50 Hz Lynx, 60 Hz, 50 Hz std),
 `+locklog=N` (HDMI phase error of the first N Lynx frames), `+tap=file.tap` (tape played by
 `lynx_tap`, with `+tapturbo=1` for 4x; the position is shown every 20 frames). `+usb=text` types the text on a
@@ -815,6 +920,7 @@ python3 tools/build_companion_config.py
 
 ### Roadmap
 
+- try the SCART output on the board;
 - test `.WAV` tapes on the board;
 - `.TZX` images (tzxplayer);
 - try the Lynx 128K's tapes and disks on the board;

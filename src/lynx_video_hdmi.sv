@@ -49,6 +49,13 @@
 // x / y count exactly like hdmi.sv's cx / cy (same reset, same line_width),
 // so they can also position the OSD.
 //
+// SCART (lynx_scart): the same video RAM port also reads, for each line the
+// 6845 displays, that Lynx line into a second two-line buffer (crt_buf), in
+// the free time of the HDMI line (the HDMI fetch only takes x 1200-1330).
+// lynx_scart asks for the line at its DE rising edge (crt_t toggles, crt_ma
+// / crt_ra / crt_r1 / crt_m128 / crt_bank held for the whole line) and reads
+// it back at 48 MHz during the next Lynx line.
+//
 // SPDX-License-Identifier: GPL-3.0-or-later
 module lynx_video_hdmi (
     // Lynx side (48 MHz)
@@ -77,7 +84,17 @@ module lynx_video_hdmi (
     output wire        frame_m128,   // the raster follows the 128K (for hdmi.sv's hsync)
     output reg  [10:0] x,
     output reg  [9:0]  y,
-    output reg  [23:0] rgb
+    output reg  [23:0] rgb,
+
+    // SCART line requests (clk_sys, held for a Lynx line after each crt_t toggle) and read port
+    input  wire        crt_t,
+    input  wire [13:0] crt_ma,
+    input  wire [4:0]  crt_ra,
+    input  wire [7:0]  crt_r1,
+    input  wire        crt_m128,
+    input  wire        crt_bank,
+    input  wire [6:0]  crt_raddr,    // { bank, character }, read one clk_sys later
+    output reg  [23:0] crt_q         // { red, green, blue } bytes
 );
 
     //--- Lynx frame start ------------------------------------------------------------------------
@@ -291,39 +308,94 @@ module lynx_video_hdmi (
         end
     end
 
+    //--- SCART line fetch --------------------------------------------------------------------
+    // Started only where it ends before the HDMI fetch (x < 1060) or once that is over: the two
+    // never share the video RAM port. A request waits at most about 4 us and the line is read in
+    // 1.7 us, long before lynx_scart shows it (one Lynx line, 64 us, later).
+
+    reg  [2:0]  crt_s = 3'd0;
+    reg         crt_pend = 1'b0, crt_fetching = 1'b0;
+    reg  [6:0]  ccount = 7'd0;
+    reg  [13:0] c_ma = 14'd0;
+    reg  [4:0]  c_ra = 5'd0;
+    reg  [7:0]  c_r1 = 8'd0;
+    reg         c_m128 = 1'b0, c_bank = 1'b0;
+    wire        crt_req   = crt_s[2] != crt_s[1];
+    wire        crt_start = crt_pend && !crt_fetching && !fetching && !fetch_go &&
+                            ((x < FETCH_X - 11'd140) || (x > FETCH_X + 11'd2));
+
+    always @(posedge clk_hdmi) begin
+        crt_s <= {crt_s[1:0], crt_t};
+        if (crt_req) begin                    // crt_* have been still for several clocks
+            c_ma <= crt_ma;
+            c_ra <= crt_ra;
+            c_r1 <= crt_r1;
+            c_m128 <= crt_m128;
+            c_bank <= crt_bank;
+        end
+        crt_pend <= crt_req || (crt_pend && !crt_start);
+        if (crt_start) begin
+            crt_fetching <= 1'b1;
+            ccount <= 7'd0;
+        end else if (crt_fetching) begin
+            ccount <= ccount + 7'd1;
+            if (ccount == 7'd127)
+                crt_fetching <= 1'b0;
+        end
+    end
+
+    wire [5:0]  ccol      = ccount[6:1];
+    wire [13:0] ccol_ma   = c_ma + {8'd0, ccol};
+    wire [12:0] ccol_a48  = {ccol_ma[10:5], c_ra[1:0], ccol_ma[4:0]};
+    wire [13:0] ccol_a128 = {ccol_ma[11:6], c_ra[1:0], ccol_ma[5:0]};
+
+    //--- video RAM port ----------------------------------------------------------------------
     // address stage, then a tag pipeline matching the block RAM's one-clock read
     reg [1:0] t1_v = 2'b00, t2_v = 2'b00;     // { valid, phase }
     reg [5:0] t1_col, t2_col;
     reg       t1_in, t2_in;                   // character inside R1 (and the line buffer's width)
+    reg       t1_c = 1'b0, t2_c = 1'b0;       // a SCART line
+    reg       t1_m, t2_m;                     // 128K layout
     reg [7:0] red_t, blue_t, green_t;
     reg [23:0] line_buf [0:127];              // { red, green, blue } bytes, 2 x 64 characters
+    reg [23:0] crt_buf [0:127];               // the same for the SCART lines
     reg       wr_bank;
 
+    wire       p_m128 = crt_fetching ? c_m128 : m128;
+    wire       p_odd  = crt_fetching ? ccount[0] : fcount[0];
+    wire [12:0] p_a48  = crt_fetching ? ccol_a48 : col_a48;
+    wire [13:0] p_a128 = crt_fetching ? ccol_a128 : col_a128;
+
     always @(posedge clk_hdmi) begin
-        if (fetching) begin
-            if (m128) begin
-                if (!fcount[0]) begin
-                    vram_a2 <= col_a128;                     // red
-                    vram_a3 <= col_a128;                     // blue
-                    vram_a4 <= {altg_s[1], col_a128};        // green, or alt green
+        if (fetching || crt_fetching) begin
+            if (p_m128) begin
+                if (!p_odd) begin
+                    vram_a2 <= p_a128;                       // red
+                    vram_a3 <= p_a128;                       // blue
+                    vram_a4 <= {altg_s[1], p_a128};          // green, or alt green
                 end
             end else begin
-                vram_a2 <= {fcount[0], col_a48};             // 0 blue, then 1 red
-                if (!fcount[0])
-                    vram_a3 <= {~altg_s[1], col_a48};        // green, or alt green
+                vram_a2 <= {p_odd, p_a48};                   // 0 blue, then 1 red
+                if (!p_odd)
+                    vram_a3 <= {~altg_s[1], p_a48};          // green, or alt green
             end
         end
-        t1_v <= {fetching, fcount[0]};
-        t1_col <= fcol;
-        t1_in <= fetch_ok && ({2'd0, fcol} < r1) && (m128 || !fcol[5]);
+        t1_v <= {fetching || crt_fetching, p_odd};
+        t1_c <= crt_fetching;
+        t1_m <= p_m128;
+        t1_col <= crt_fetching ? ccol : fcol;
+        t1_in <= crt_fetching ? ({2'd0, ccol} < c_r1) && (c_m128 || !ccol[5])
+                              : fetch_ok && ({2'd0, fcol} < r1) && (m128 || !fcol[5]);
         t2_v <= t1_v;
+        t2_c <= t1_c;
+        t2_m <= t1_m;
         t2_col <= t1_col;
         t2_in <= t1_in;
         if (fetch_go)
             wr_bank <= fbank;
 
         if (t2_v == 2'b10) begin
-            if (m128) begin
+            if (t2_m) begin
                 red_t <= vram_q2;
                 blue_t <= vram_q3;
                 green_t <= vram_q4;
@@ -332,11 +404,18 @@ module lynx_video_hdmi (
                 green_t <= off3_s[1] ? 8'h00 : vram_q3;
             end
         end
-        if (t2_v == 2'b11)
+        if (t2_v == 2'b11 && !t2_c)
             line_buf[{wr_bank, t2_col}] <= !t2_in ? 24'h000000 :
-                                           m128 ? {red_t, green_t, blue_t} :
+                                           t2_m ? {red_t, green_t, blue_t} :
                                            {off2_s[1] ? 8'h00 : vram_q2, green_t, blue_t};
+        if (t2_v == 2'b11 && t2_c)
+            crt_buf[{c_bank, t2_col}] <= !t2_in ? 24'h000000 :
+                                         t2_m ? {red_t, green_t, blue_t} :
+                                         {off2_s[1] ? 8'h00 : vram_q2, green_t, blue_t};
     end
+
+    always @(posedge clk_sys)
+        crt_q <= crt_buf[crt_raddr];
 
     //--- scaler ----------------------------------------------------------------------------------
     // Source x advances 8 / h_den per HDMI pixel (16 / h_den on the 128K's 512-pixel lines).

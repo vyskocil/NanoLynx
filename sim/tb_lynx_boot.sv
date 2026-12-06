@@ -449,6 +449,7 @@ module tb_lynx_boot;
     wire ce_pix, hs, vs, hb, vb, motor, cpu_ce;
     wire vid_de, vid_altg;
     wire [13:0] vid_ma, vid_a2, vid_a3;
+    wire [4:0]  vid_ra;
     wire [14:0] vid_a4;
     wire        vid_m128;
     wire [19:0] vid_regs;
@@ -467,7 +468,7 @@ module tb_lynx_boot;
         .sd_ack(wd_ack), .sd_buff_addr(dsk_addr), .sd_buff_dout(dsk_byte), .sd_buff_din(dsk_din),
         .sd_buff_wr(dsk_valid), .fdc_busy(fdc_busy),
         .sound(sound), .ce_pix(ce_pix), .HSync(hs), .VSync(vs), .HBlank(hb), .VBlank(vb),
-        .vid_de(vid_de), .vid_ma(vid_ma), .vid_regs(vid_regs), .vid_altg(vid_altg), .vid_off(vid_off),
+        .vid_de(vid_de), .vid_ma(vid_ma), .vid_ra(vid_ra), .vid_regs(vid_regs), .vid_altg(vid_altg), .vid_off(vid_off),
         .vid_clk(clk_hdmi), .vid_a2(vid_a2), .vid_q2(vid_q2), .vid_a3(vid_a3), .vid_q3(vid_q3),
         .vid_a4(vid_a4), .vid_q4(vid_q4), .vid_m128(vid_m128)
     );
@@ -506,8 +507,54 @@ module tb_lynx_boot;
         .video_mode(vmode_arg[1:0]), .video_wide(wide_arg[0]), .vram_a2(vid_a2), .vram_q2(vid_q2),
         .vram_a3(vid_a3), .vram_q3(vid_q3), .vram_a4(vid_a4), .vram_q4(vid_q4), .lynx_m128(vid_m128),
         .line_width(hline_w), .locked(hlocked), .frame_m128(),
-        .x(hx), .y(hy), .rgb(hrgb)
+        .x(hx), .y(hy), .rgb(hrgb),
+        .crt_t(crt_t), .crt_ma(crt_ma), .crt_ra(crt_ra), .crt_r1(crt_r1), .crt_m128(crt_m128),
+        .crt_bank(crt_bank), .crt_raddr(crt_raddr), .crt_q(crt_q)
     );
+
+    //--- SCART output: the 15.6 kHz picture as the pins give it ---------------------------------
+    wire        crt_t, crt_m128, crt_bank, scart_r, scart_g, scart_b, scart_csync_n, scart_audio;
+    wire [13:0] crt_ma;
+    wire [4:0]  crt_ra;
+    wire [7:0]  crt_r1;
+    wire [6:0]  crt_raddr;
+    wire [23:0] crt_q;
+    lynx_scart scart (
+        .clk(clk), .hs(hs), .vs(vs), .de(vid_de), .ma(vid_ma), .ra(vid_ra), .r1(vid_regs[7:0]),
+        .m128(vid_m128), .crt_t(crt_t), .crt_ma(crt_ma), .crt_ra(crt_ra), .crt_r1(crt_r1),
+        .crt_m128(crt_m128), .crt_bank(crt_bank), .crt_raddr(crt_raddr), .crt_q(crt_q),
+        .osd_on(1'b0), .osd_addr(), .osd_byte(8'h00), .sound(sound), .tape_sound(1'b0),
+        .scart_r(scart_r), .scart_g(scart_g), .scart_b(scart_b), .scart_csync_n(scart_csync_n),
+        .scart_audio(scart_audio)
+    );
+
+    // pins sampled one clock after lynx_scart's last stage, placed by its own counters
+    reg [2:0]  crtfb [0:131071];
+    reg [11:0] spc1 = 0, spc2 = 0, spc3 = 0;
+    reg        sact3 = 0, scsync_d = 1'b1;
+    reg [9:0]  sly = 0, sly3 = 0;
+    integer    s_lines = 0, s_frame_lines = 0, s_lstart = 0, s_period = 0, s_clock = 0, s_clash = 0;
+    always @(posedge clk) begin
+        s_clock = s_clock + 1;
+        spc1 <= scart.pc; spc2 <= spc1; spc3 <= spc2;
+        sact3 <= scart.act2;
+        sly3 <= sly;
+        if (scart.hs && !scart.hs_d) begin
+            if (scart.cur_de) sly <= sly + 1'd1;
+            s_lines = s_lines + 1;
+            s_period = s_clock - s_lstart;
+            s_lstart = s_clock;
+        end
+        if (scart.vs && !scart.vs_d) begin
+            sly <= 10'h3ff;                   // the first picture line becomes 0
+            s_frame_lines = s_lines;
+            s_lines = 0;
+        end
+        if (sact3 && sly3 < 256)
+            crtfb[{sly3[7:0], (scart.disp_m128 ? spc3[10:2] : spc3[11:3])}] <= {scart_r, scart_g, scart_b};
+    end
+    always @(posedge clk_hdmi)
+        if (hdmi_video.fetching && hdmi_video.crt_fetching) s_clash = s_clash + 1;
     lynx_boot_status hdmi_boot (
         .clk(clk_hdmi), .reset(sys_reset), .x(hx), .y(hy),
         .status(rom_loaded ? 4'd3 : 4'd4), .progress(rom_progress), .rgb(boot_rgb)
@@ -558,7 +605,7 @@ module tb_lynx_boot;
     reg [2:0] fb [0:131071];                      // 256 lines of 512 pixels (the 48K uses 256)
     reg hs_d = 0, vs_d = 0, line_had = 0;
     reg [9:0] cx = 0, cy = 0, max_x = 0, max_y = 0;
-    integer frame = 0, fd, px, py, pw;
+    integer frame = 0, fd, px, py, pw, s_diff;
     reg [8*64-1:0] name;
 
     integer locklog_arg, lock_events = 0;
@@ -575,7 +622,7 @@ module tb_lynx_boot;
     integer fk;
     reg [23:0] fword;
     always @(posedge clk_hdmi)
-        if (hdmi_video.t2_v == 2'b11 && !hdmi_video.src_y[8]) begin
+        if (hdmi_video.t2_v == 2'b11 && !hdmi_video.t2_c && !hdmi_video.src_y[8]) begin
             fword = !hdmi_video.t2_in ? 24'h0 :
                     hdmi_video.m128 ? {hdmi_video.red_t, hdmi_video.green_t, hdmi_video.blue_t} :
                     {hdmi_video.off2_s[1] ? 8'h00 : vid_q2, hdmi_video.green_t, hdmi_video.blue_t};
@@ -605,6 +652,18 @@ module tb_lynx_boot;
                     for (px = 0; px < pw; px = px + 1)
                         $fwrite(fd, "%0d %0d %0d\n", fb[py*512+px][2], fb[py*512+px][1], fb[py*512+px][0]);
                 $fclose(fd);
+                $sformat(name, "sim/out/%0s_%0d_scart.ppm", tag, frame);
+                fd = $fopen(name, "w");
+                $fwrite(fd, "P3\n%0d 256\n1\n", pw);
+                s_diff = 0;
+                for (py = 0; py < 256; py = py + 1)
+                    for (px = 0; px < pw; px = px + 1) begin
+                        $fwrite(fd, "%0d %0d %0d\n", crtfb[py*512+px][2], crtfb[py*512+px][1], crtfb[py*512+px][0]);
+                        if (crtfb[py*512+px] !== fb[py*512+px]) s_diff = s_diff + 1;
+                    end
+                $fclose(fd);
+                $display("    SCART: %0d lines, line %0d clocks, %0d pixels unlike HDMI, %0d fetch clashes",
+                         s_frame_lines, s_period, s_diff, s_clash);
                 $display("[%0t] frame %0d: trace %h, %0dx%0d active, %0d CPU reads, %0d wait states, %0d cpu_ce mismatches, disk %0d/%0d",
                          $time, frame, lynx.dbg_trace, max_x, max_y, cpu_reads, wait_clocks, ce_mismatch, dsk_reads, dsk_writes);
                 if (tap_len != 0) $display("    tape at %0d / %0d (%0d%%), motor %0d, running %0d", tap_pos, tap_len,
@@ -618,6 +677,15 @@ module tb_lynx_boot;
             if (frame >= key_start) typing <= 1'b1;
             if (frame >= frames_arg) begin
                 save_disk;
+                if ($test$plusargs("vramdump")) begin       // banks 2 and 3 as raw bytes
+                    fd = $fopen("sim/out/vram2.bin", "wb");
+                    for (px = 0; px < 16384; px = px + 1) $fwrite(fd, "%c", lynx.vram2.mem[px]);
+                    $fclose(fd);
+                    fd = $fopen("sim/out/vram3.bin", "wb");
+                    for (px = 0; px < 16384; px = px + 1) $fwrite(fd, "%c", lynx.vram3.mem[px]);
+                    $fclose(fd);
+                    $display("    altg %0d, off %b", vid_altg, vid_off);
+                end
                 if (hdmi_arg != 0) hdmi_dump <= 1'b1;
                 else $finish;
             end

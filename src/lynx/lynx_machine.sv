@@ -79,6 +79,7 @@ module lynx_machine
 	output wire        vid_m128,       // 128K video layout
 	output wire        vid_de,         // 6845 display enable
 	output wire [13:0] vid_ma,         // 6845 MA
+	output wire [ 4:0] vid_ra,         // 6845 RA (line in the character row)
 	output wire [19:0] vid_regs,       // { R9, R6, R1 }
 	output wire        vid_altg,       // port 80h: alt green
 	output wire [ 1:0] vid_off,        // 48K bank 3 / bank 2 dark (casM and /CASEN)
@@ -206,6 +207,7 @@ module lynx_machine
 	);
 
 	assign vid_de = de;
+	assign vid_ra = crtcRa;
 	assign dbg_de = de;
 
 //--- debug: opcode fetches -----------------------------------------------------------------------
