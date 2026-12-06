@@ -25,7 +25,7 @@ module lynx_companion_sysctrl (
     output reg        tape_normal,    // T  Tape speed 4x / Normal
     output reg        tape_audio,     // A  Tape audio Off / On
     output reg        tape_rewind,    // W  Rewind tape (button)
-    output reg  [1:0] video_mode,     // V  HDMI 50 Hz (Lynx) / 60 Hz / 50 Hz standard
+    output reg  [1:0] video_mode,     // V  HDMI 50 Hz / 60 Hz / 50 Hz standard / 50 Hz locked
     output reg        video_wide,     // G  Aspect Original / Wide
     output reg        azerty,         // K  USB keyboard QWERTY / AZERTY
     output reg        swap_joy,       // J  Swap joysticks

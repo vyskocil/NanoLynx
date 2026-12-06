@@ -59,9 +59,10 @@
     </menu>
     <menu label="Display">
       <list label="HDMI:" id="V" default="0" action="save">
-        <listentry label="720p 50 Hz" value="0"/>
-        <listentry label="720p 60 Hz" value="1"/>
-        <listentry label="720p 50 Hz std" value="2"/>
+        <listentry label="50 Hz" value="0"/>
+        <listentry label="60 Hz" value="1"/>
+        <listentry label="50 Hz std" value="2"/>
+        <listentry label="50 Hz lock" value="3"/>
       </list>
       <list label="Aspect:" id="G" default="0" action="save">
         <listentry label="Original" value="0"/>

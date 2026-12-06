@@ -618,6 +618,16 @@ module tb_lynx_boot;
                          hdmi_video.err, hdmi_video.pending, hy, hx);
         end
 
+    // HDMI line lengths since the last report
+    reg [10:0] hw_min = 11'h7ff, hw_max = 11'd0;
+    reg        hw_clear = 1'b0, hw_seen = 1'b0;      // hw_clear toggles at each report
+    always @(posedge clk_hdmi)
+        if (hw_clear != hw_seen) begin hw_seen <= hw_clear; hw_min <= 11'h7ff; hw_max <= 11'd0; end
+        else if (hdmi_video.last_px && !sys_reset) begin
+            if (hline_w < hw_min) hw_min <= hline_w;
+            if (hline_w > hw_max) hw_max <= hline_w;
+        end
+
     // the Lynx lines as lynx_video_hdmi writes them into its line buffer
     integer fk;
     reg [23:0] fword;
@@ -668,6 +678,8 @@ module tb_lynx_boot;
                          $time, frame, lynx.dbg_trace, max_x, max_y, cpu_reads, wait_clocks, ce_mismatch, dsk_reads, dsk_writes);
                 if (tap_len != 0) $display("    tape at %0d / %0d (%0d%%), motor %0d, running %0d", tap_pos, tap_len,
                                            tap_pos * 100 / tap_len, motor, tap_running);
+                $display("    HDMI: lines of %0d to %0d clocks", hw_min, hw_max);
+                hw_clear <= ~hw_clear;
                 $display("    HDMI: locked %0d, pending %0d, start address %h, R1 %0d R6 %0d R9 %0d",
                          hlocked, hdmi_video.pending, hdmi_video.new_ma, hdmi_video.new_regs[7:0],
                          hdmi_video.new_regs[14:8], hdmi_video.new_regs[19:15]);

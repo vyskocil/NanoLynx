@@ -20,7 +20,16 @@
 // Rate: the Lynx 48K / 96K frame is 48 x 314 characters of 0.75 MHz,
 // 49.761 Hz, that is exactly 1 492 128 clocks of 74.25 MHz (both clocks come
 // from the board's 27 MHz crystal); the 128K's is 96 x 312 characters of
-// 1.5 MHz, 50.080 Hz, 1 482 624 clocks. In the locked 50 Hz mode every HDMI
+// 1.5 MHz, 50.080 Hz, 1 482 624 clocks.
+//
+// The default 50 Hz mode, as NanoQL, keeps every line the same: 750 lines of
+// 1989 clocks (49.774 Hz) on the 48K / 96K, of 1977 (50.076 Hz) on the 128K.
+// The picture slips one Lynx frame against the HDMI one about every 79 s
+// (128K: 4 min), where a CPU write may tear. HDMI capture cards need this:
+// one sold for NanoQL drew the locked mode's picture slanted, its lines being
+// of changing lengths.
+//
+// In the locked 50 Hz mode (menu value 3) every HDMI
 // frame lasts exactly that: 750 lines of 1989 or 1990 clocks (378 long ones
 // spread by a Bresenham count), 1976 or 1977 on the 128K (624 long ones), so
 // the picture never slips against the Lynx. On top of
@@ -28,11 +37,11 @@
 // start is timed on the HDMI raster, and the error is taken out over the next
 // lines by lengthening or shortening up to 2 clocks each (at most 1400 clocks
 // a frame, deadbeat: the whole error is gone one frame later). Locking from
-// any phase takes at most about 11 s after the Lynx starts; meanwhile, and in
-// the 60 Hz or standard 50 Hz modes, the picture is right but a CPU write can
-// tear across it at a moving place, as before. Lines differ only in their
-// back porch (218-223): hsync starts 449 clocks after the active area (436 on
-// the 128K), given to hdmi.sv by frame_m128.
+// any phase takes at most about 11 s after the Lynx starts, while a screen
+// may shake a little; meanwhile, and in the other modes, the picture is right
+// but a CPU write can tear across it at a moving place. Lines differ only in
+// their back porch (218-223): hsync starts 449 clocks after the active area
+// (437 on the 128K), given to hdmi.sv by frame_m128.
 //
 // Phase: the HDMI picture starts 2 HDMI lines after the Lynx's first line,
 // so each frame uses the start address the 6845 latched for it.
@@ -71,7 +80,7 @@ module lynx_video_hdmi (
     // HDMI side (74.25 MHz)
     input  wire        clk_hdmi,
     input  wire        reset,
-    input  wire [1:0]  video_mode,   // 0 50 Hz locked to the Lynx, 1 60 Hz, 2 50 Hz standard
+    input  wire [1:0]  video_mode,   // 0 50 Hz fixed lines, 1 60 Hz, 2 50 Hz standard, 3 50 Hz locked
     input  wire        video_wide,   // synchronous to clk_hdmi
     output reg  [13:0] vram_a2,      // video RAM port 1, read one clock later
     input  wire [7:0]  vram_q2,
@@ -150,8 +159,11 @@ module lynx_video_hdmi (
     wire [10:0] BASE_WIDTH = new_m128 ? 11'd1976    : 11'd1989;
     assign frame_m128 = new_m128;
 
-    wire        lock_mode = video_mode == 2'd0;
-    wire [10:0] std_w     = (video_mode == 2'd1) ? 11'd1650 : 11'd1980;   // VIC 4 / VIC 19
+    wire        lock_mode = video_mode == 2'd3;
+    // fixed lines: closest to the Lynx frame (1 492 128 / 750 = 1989.5; 1 482 624 / 750 = 1976.8)
+    wire [10:0] std_w     = (video_mode == 2'd1) ? 11'd1650 :                  // VIC 4
+                            (video_mode == 2'd2) ? 11'd1980 :                  // VIC 19
+                            new_m128 ? 11'd1977 : 11'd1989;
     wire        last_px   = x >= line_width - 11'd1;
     wire [9:0]  next_y    = (y == FRAME_H - 10'd1) ? 10'd0 : y + 10'd1;
 

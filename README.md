@@ -27,7 +27,7 @@ Shaeon, maintenu par alanswx).
 |---|---|
 | Lynx 48K, 96K, 96K Scorpion, 128K | démarrent jusqu'au prompt BASIC en simulation, `PRINT 7-2` répond `5` |
 | Timing CPU | Z80 à 4 MHz (48K, 96K) ou 6 MHz (128K) sans état d'attente (vérifié en simulation) malgré la ROM et la RAM en SDRAM |
-| Vidéo | jusqu'à 256 x 256 (128K : 512 x 256 ; 252 lignes pour la ROM, 256 pour certains jeux) → HDMI 1280 x 720 à 50 ou 60 Hz, dessiné ligne par ligne depuis la mémoire vidéo ; en 50 Hz, l'image HDMI suit exactement celle du Lynx (49,76 Hz, 128K : 50,08 Hz) |
+| Vidéo | jusqu'à 256 x 256 (128K : 512 x 256 ; 252 lignes pour la ROM, 256 pour certains jeux) → HDMI 1280 x 720 à 50 ou 60 Hz, dessiné ligne par ligne depuis la mémoire vidéo ; en 50 Hz, des lignes fixes au plus près du rythme du Lynx (49,77 Hz, 128K : 50,08 Hz), ou en option l'image verrouillée exactement sur la sienne |
 | Son | DAC 6 bits du Lynx (+ signal cassette en option) sur l'audio HDMI |
 | Péritel | RVB 15 kHz du 6845, 8 couleurs, synchro composite et son, sur 5 broches avec quelques résistances (identique au HDMI en simulation, compilé, pas encore essayé sur une télé) |
 | Cassette | `.TAP` et `.WAV` lus directement depuis la microSD, moteur piloté par le Lynx, turbo 4x |
@@ -170,7 +170,7 @@ broche 29 ──[ 2,2 kΩ ]──┬──[ 10 µF + ]──┬─►  2  son dr
 | Machine › CAS blanking | Off (défaut) / On (nécessaire aux aventures Level 9 ; le texte blanc montre alors des franges colorées pendant que la ROM écrit à l'écran) |
 | Machine › Tape speed | 4x (défaut : CPU et bande 4 fois plus vite tant que le moteur tourne) / Normal |
 | Machine › Reset Lynx | |
-| Display › HDMI | 720p 50 Hz (défaut : au rythme exact du Lynx, sans déchirure) / 60 Hz / 50 Hz std (720p 50 Hz standard, si un écran refuse le premier) |
+| Display › HDMI (toujours 720p) | 50 Hz (défaut : lignes fixes au plus près du rythme du Lynx, comme NanoQL ; marche avec les cartes de capture) / 60 Hz / 50 Hz std (720p 50 Hz standard) / 50 Hz lock (verrouillé exactement sur le Lynx, sans glissement ; lignes de longueur variable, que certains écrans et cartes de capture refusent) |
 | Display › Aspect | Original (forme d'image du Lynx, 864 x 704) / Wide (1024 x 704) |
 | Display › Tape info | On (défaut) / Off : nom du fichier suivant sur la cassette et commande à taper ; la ligne s'efface 10 s après son dernier changement et revient pendant la lecture |
 | Display › Debug | ligne de diagnostic en bas de l'écran (voir « Mise au point sur carte ») |
@@ -304,7 +304,7 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
    lynx_machine : Z80 (t80sv) + 6845 + WD1793 partagés, lynx_48k / lynx_128k (E/S, décodage),
                   VRAM BSRAM 16 + 16 + 32 Kio
                   │ état du 6845 ; port de lecture de la VRAM à 74,25 MHz
-   lynx_video_hdmi : chaque ligne HDMI lue dans la VRAM → 720p mis à l'échelle, verrouillé sur le Lynx
+   lynx_video_hdmi : chaque ligne HDMI lue dans la VRAM → 720p mis à l'échelle, au rythme du Lynx
                   │  (et chaque ligne du 6845 pour lynx_scart → Péritel RVB 15 kHz + son sigma-delta)
                   │
    OSD companion → lynx_hdmi (TMDS + audio 48 kHz)
@@ -332,24 +332,29 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
 - **Fréquence** : NanoQL a corrigé les saccades en 50 Hz en rapprochant sa sortie (50,076 Hz) de la
   fréquence du QL (50,080 Hz). Le Lynx tourne à 49,761 Hz (48 x 314 caractères à 0,75 MHz), soit
   exactement 1 492 128 périodes de 74,25 MHz, car les deux horloges viennent du quartz 27 MHz de la
-  carte. En *720p 50 Hz*, chaque image HDMI dure donc exactement cela : 750 lignes de 1989 ou
-  1990 périodes, au lieu de 1980. L'image ne glisse plus jamais par rapport au Lynx, alors qu'avec
-  1980 périodes elle sautait une image toutes les 4 s environ. En plus, l'image HDMI est mise en phase
+  carte. En *50 Hz* (défaut), comme NanoQL, toutes les lignes ont la même longueur, la plus
+  proche du Lynx : 750 lignes de 1989 périodes (49,774 Hz ; 128K : 1977, 50,076 Hz, comme NanoQL)
+  au lieu de 1980. L'image ne glisse que d'une image toutes les 79 s environ (128K : 4 min), contre
+  4 s avec 1980. Le 6 décembre 2026, une carte de capture HDMI conseillée pour NanoQL a montré une
+  image penchée avec le mode verrouillé ci-dessous, dont les lignes changent de longueur, et un écran
+  tremblait pendant l'accrochage : ce mode est passé en option. En *50 Hz lock*, chaque image
+  HDMI dure exactement une image du Lynx : 750 lignes de 1989 ou 1990 périodes. L'image ne glisse
+  jamais par rapport au Lynx. En plus, l'image HDMI est mise en phase
   avec celle du Lynx : chaque début d'image du Lynx est repéré sur le balayage HDMI, et l'écart est
   rattrapé sur les lignes suivantes, en les allongeant ou raccourcissant d'au plus 2 périodes (1400 par
   image au plus). L'écart est nul une image plus tard. Au démarrage, l'accrochage prend au plus
   11 secondes. Une fois accroché, l'image HDMI commence 2 lignes après celle du Lynx, avec l'adresse de
   départ que le 6845 a prise pour cette image : un programme qui écrit l'écran au rythme du Lynx ne
   déchire plus l'image. Seul le palier avant des lignes varie (synchro 449 périodes après l'image,
-  palier arrière de 218 à 223 périodes au lieu de 220). Si un écran n'accepte pas ce signal,
-  *720p 50 Hz std* donne le 720p 50 Hz standard, sans verrouillage. Le bit 5 de `FL` dans la ligne de
+  palier arrière de 218 à 223 périodes au lieu de 220 ; 128K : synchro 437 périodes après l'image).
+  *50 Hz std* donne le 720p 50 Hz standard (1980 périodes). Le bit 5 de `FL` dans la ligne de
   diagnostic indique l'accrochage.
 - **Ressources** (Gowin EDA 1.9.12.04, GW2AR-LV18QN88C8/I7) :
 
   | Ressource | Utilisation |
   |---|---:|
-  | Logique | 15 548 / 20 736 (75 %) |
-  | Registres | 6 380 / 15 915 (40 %) |
+  | Logique | 15 626 / 20 736 (75 %) |
+  | Registres | 6 383 / 15 915 (40 %) |
   | BSRAM | 43 / 46 (93 %) |
   | rPLL | 2 / 2 |
 
@@ -376,10 +381,13 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
   le domaine HDMI à 74,25 MHz, pire marge +0,49 ns. Avec le Lynx 128K (compilation du 5 décembre,
   18 h 53) : aucun chemin en échec ; 51,13 MHz pour le domaine à 48 MHz, 74,71 MHz pour le domaine
   HDMI (pire marge +0,08 ns, de la longueur de ligne variable vers les paquets audio de `hdmi.sv`).
-  Sa mémoire vidéo ajoute 16 blocs BSRAM. Avec la sortie Péritel (compilation du 6 décembre, 12 h 34 ;
-  chiffres du tableau) : aucun chemin en échec, 49,65 MHz pour le domaine à 48 MHz, 78,03 MHz pour le
-  domaine HDMI (pire marge +0,65 ns) ; elle ajoute environ 450 cellules logiques et 2 blocs BSRAM (le tampon de
-  ligne Péritel et la seconde copie du menu F12).
+  Sa mémoire vidéo ajoute 16 blocs BSRAM. Avec la sortie Péritel (compilation du 6 décembre,
+  12 h 34) : aucun chemin en échec, 49,65 MHz pour le domaine à 48 MHz, 78,03 MHz pour le domaine HDMI
+  (pire marge +0,65 ns) ; elle ajoute environ 450 cellules logiques et 2 blocs BSRAM (le tampon de
+  ligne Péritel et la seconde copie du menu F12). Avec le 50 Hz à lignes fixes par défaut
+  (compilation du 6 décembre, 17 h 49 ; chiffres du tableau) : aucun chemin en échec, 51,13 MHz pour
+  le domaine à 48 MHz, 75,68 MHz pour le domaine HDMI (pire marge +0,26 ns, de la ligne cassette vers
+  la ligne de diagnostic).
 
 | Fichier | Origine |
 |---|---|
@@ -398,7 +406,7 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
     PC xxxx  FL bbbbbbbb  VS xx  EV ssmmrrkk
 
 - `PC` : adresse de la dernière instruction lue par le Z80 (si elle ne bouge plus, le CPU est bloqué) ;
-- `FL` (de gauche à droite) : ESC enfoncé, 6845 actif (DE vu), HDMI accroché au Lynx (en 720p 50 Hz),
+- `FL` (de gauche à droite) : ESC enfoncé, 6845 actif (DE vu), HDMI accroché au Lynx (en 50 Hz lock),
   WAIT_n bloqué, pause, /INT actif, modèle (2 bits) ;
 - `VS` : nombre de synchros verticales du 6845 (doit défiler à 50 par seconde) ;
 - `M1` : les 4 premières lectures d'instruction après le reset du Lynx (adresse, octet) ; une ROM 48K/96K
@@ -441,8 +449,8 @@ sh sim/run_disk.sh
 → Lynx → rendu HDMI ligne par ligne → images `sim/out/*.ppm` (les lignes du Lynx telles que le rendu
 les lit, `*_scart.ppm` pour la sortie Péritel telle que ses broches la donnent, comparée au HDMI à
 chaque image, et `hdmi_720p.ppm` avec `+hdmi=1`). Options : `+model=0|1|2|3`, `+turbo=1`, `+frames=N`,
-`+keys=texte` (`~` = RETURN), `+keystart=N`, `+wide=1`, `+vmode=0|1|2` (50 Hz Lynx, 60 Hz,
-50 Hz std), `+locklog=N` (erreur de phase HDMI des N premières images du Lynx), `+tap=fichier.tap` (cassette lue
+`+keys=texte` (`~` = RETURN), `+keystart=N`, `+wide=1`, `+vmode=0|1|2|3` (50 Hz,
+60 Hz, 50 Hz std, 50 Hz verrouillé), `+locklog=N` (erreur de phase HDMI des N premières images du Lynx), `+tap=fichier.tap` (cassette lue
 par `lynx_tap`, avec `+tapturbo=1` pour le 4x ; la position s'affiche toutes les 20 images).
 `+usb=texte` tape le texte sur un clavier USB AZERTY simulé, à travers `lynx_companion_hid`
 (`|` = pause d'une seconde, `+usbfast=1` : appui et relâchement envoyés ensemble comme le BL616).
@@ -502,7 +510,7 @@ maintained by alanswx).
 |---|---|
 | Lynx 48K, 96K, 96K Scorpion, 128K | boot to the BASIC prompt in simulation, `PRINT 7-2` answers `5` |
 | CPU timing | Z80 at 4 MHz (48K, 96K) or 6 MHz (128K) without wait states (verified in simulation) despite ROM and RAM in SDRAM |
-| Video | up to 256 x 256 (128K: 512 x 256; 252 lines for the ROM, 256 for some games) → HDMI 1280 x 720 at 50 or 60 Hz, drawn line by line from the video memory; at 50 Hz, the HDMI picture follows the Lynx's exactly (49.76 Hz, 128K: 50.08 Hz) |
+| Video | up to 256 x 256 (128K: 512 x 256; 252 lines for the ROM, 256 for some games) → HDMI 1280 x 720 at 50 or 60 Hz, drawn line by line from the video memory; at 50 Hz, fixed lines as close as possible to the Lynx's rate (49.77 Hz, 128K: 50.08 Hz), or as an option the picture locked exactly on the Lynx's |
 | Sound | the Lynx's 6-bit DAC (+ tape signal as an option) on HDMI audio |
 | SCART | the 6845's 15 kHz RGB, 8 colours, composite sync and sound, on 5 pins with a few resistors (same as HDMI in simulation, built, not yet tried on a TV) |
 | Tape | `.TAP` and `.WAV` read straight from the microSD, motor driven by the Lynx, 4x turbo |
@@ -641,7 +649,7 @@ pin 29 ──[ 2.2 kΩ ]──┬──[ 10 µF + ]──┬──►  2  sound 
 | Machine › CAS blanking | Off (default) / On (needed by the Level 9 adventures; white text then shows coloured fringes while the ROM writes to the screen) |
 | Machine › Tape speed | 4x (default: CPU and tape 4 times faster while the motor runs) / Normal |
 | Machine › Reset Lynx | |
-| Display › HDMI | 720p 50 Hz (default: at the Lynx's exact rate, no tearing) / 60 Hz / 50 Hz std (standard 720p 50 Hz, if a screen refuses the first) |
+| Display › HDMI (always 720p) | 50 Hz (default: fixed lines as close as possible to the Lynx's rate, as NanoQL; works with capture cards) / 60 Hz / 50 Hz std (standard 720p 50 Hz) / 50 Hz lock (locked exactly on the Lynx, no slipping; lines of changing length, which some screens and capture cards refuse) |
 | Display › Aspect | Original (the Lynx's picture shape, 864 x 704) / Wide (1024 x 704) |
 | Display › Tape info | On (default) / Off: name of the next file on the tape and the command to type; the line clears 10 s after its last change and comes back during loading |
 | Display › Debug | diagnostic line at the bottom of the screen (see "Debugging on the board") |
@@ -772,7 +780,7 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
    lynx_machine: shared Z80 (t80sv) + 6845 + WD1793, lynx_48k / lynx_128k (I/O, decoding),
                  BSRAM VRAM 16 + 16 + 32 KiB
                   │ 6845 state; VRAM read port at 74.25 MHz
-   lynx_video_hdmi: each HDMI line read from the VRAM → scaled 720p, locked to the Lynx
+   lynx_video_hdmi: each HDMI line read from the VRAM → scaled 720p, at the Lynx's rate
                   │  (and each 6845 line for lynx_scart → 15 kHz RGB SCART + sigma-delta sound)
                   │
    companion OSD → lynx_hdmi (TMDS + 48 kHz audio)
@@ -800,23 +808,28 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
 - **Rate**: NanoQL fixed the judder at 50 Hz by bringing its output (50.076 Hz) close to the QL's rate
   (50.080 Hz). The Lynx runs at 49.761 Hz (48 x 314 characters at 0.75 MHz), which is exactly
   1,492,128 periods of 74.25 MHz, because both clocks come from the board's 27 MHz crystal. In
-  *720p 50 Hz*, each HDMI frame therefore lasts exactly that: 750 lines of 1989 or 1990 periods,
-  instead of 1980. The picture never slips against the Lynx any more, while with 1980 periods it
-  skipped a frame about every 4 s. On top of that, the HDMI frame is put in phase with the Lynx's:
+  *50 Hz* (default), as NanoQL, every line has the same length, the closest to the Lynx: 750
+  lines of 1989 periods (49.774 Hz; 128K: 1977, 50.076 Hz, as NanoQL) instead of 1980. The picture
+  only slips one frame about every 79 s (128K: 4 min), against 4 s with 1980. On 6 December 2026, an
+  HDMI capture card advised for NanoQL showed a slanted picture with the locked mode below, whose
+  lines change length, and a screen shook while it locked: that mode became an option. In
+  *50 Hz lock*, each HDMI frame lasts exactly one Lynx frame: 750 lines of 1989 or 1990
+  periods. The picture never slips against the Lynx. On top of that, the HDMI frame is put in phase
+  with the Lynx's:
   each Lynx frame start is timed on the HDMI raster, and the gap is made up over the next lines by
   lengthening or shortening them by at most 2 periods (at most 1400 per frame). The gap is zero one
   frame later. At start-up, locking takes at most 11 seconds. Once locked, the HDMI picture starts
   2 lines after the Lynx's, with the start address the 6845 took for that frame: a program that
   writes the screen in step with the Lynx no longer tears the picture. Only the lines' front porch
-  varies (sync 449 periods after the picture, back porch 218 to 223 periods instead of 220). If a
-  screen does not accept this signal, *720p 50 Hz std* gives the standard 720p 50 Hz, without
-  locking. Bit 5 of `FL` in the debug line shows the lock.
+  varies (sync 449 periods after the picture, back porch 218 to 223 periods instead of 220; 128K: sync
+  437 periods after the picture). *50 Hz std* gives the standard 720p 50 Hz (1980 periods). Bit 5
+  of `FL` in the debug line shows the lock.
 - **Resources** (Gowin EDA 1.9.12.04, GW2AR-LV18QN88C8/I7):
 
   | Resource | Use |
   |---|---:|
-  | Logic | 15,548 / 20,736 (75 %) |
-  | Registers | 6,380 / 15,915 (40 %) |
+  | Logic | 15,626 / 20,736 (75 %) |
+  | Registers | 6,383 / 15,915 (40 %) |
   | BSRAM | 43 / 46 (93 %) |
   | rPLL | 2 / 2 |
 
@@ -842,9 +855,11 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
   Lynx 128K (build of 5 December, 18:53): no failing path; 51.13 MHz for the 48 MHz domain,
   74.71 MHz for the HDMI domain (worst slack +0.08 ns, from the variable line length to `hdmi.sv`'s
   audio packets). Its video memory adds 16 BSRAM blocks. With the SCART output (build of 6 December,
-  12:34; figures in the table): no failing path, 49.65 MHz for the 48 MHz domain, 78.03 MHz for the
-  HDMI domain (worst slack +0.65 ns); it adds about 450 logic cells and 2 BSRAM blocks (the SCART line
-  buffer and the F12 menu's second copy).
+  12:34): no failing path, 49.65 MHz for the 48 MHz domain, 78.03 MHz for the HDMI domain (worst slack
+  +0.65 ns); it adds about 450 logic cells and 2 BSRAM blocks (the SCART line buffer and the F12
+  menu's second copy). With fixed lines as the 50 Hz default (build of 6 December, 17:49; figures in
+  the table): no failing path, 51.13 MHz for the 48 MHz domain, 75.68 MHz for the HDMI domain (worst
+  slack +0.26 ns, from the tape line to the debug line).
 
 | File | Origin |
 |---|---|
@@ -863,7 +878,7 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
     PC xxxx  FL bbbbbbbb  VS xx  EV ssmmrrkk
 
 - `PC`: address of the last instruction fetched by the Z80 (if it no longer moves, the CPU is stuck);
-- `FL` (left to right): ESC pressed, 6845 active (DE seen), HDMI locked to the Lynx (in 720p 50 Hz),
+- `FL` (left to right): ESC pressed, 6845 active (DE seen), HDMI locked to the Lynx (in 50 Hz lock),
   WAIT_n stuck, pause, /INT active, model (2 bits);
 - `VS`: number of 6845 vertical syncs (must run at 50 a second);
 - `M1`: the first 4 instruction fetches after the Lynx's reset (address, byte); a 48K/96K ROM gives
@@ -906,7 +921,7 @@ sh sim/run_disk.sh
 line-by-line HDMI renderer → pictures `sim/out/*.ppm` (the Lynx lines as the renderer reads them, and
 `*_scart.ppm` for the SCART output as its pins give it, compared with HDMI at each frame, and
 `hdmi_720p.ppm` with `+hdmi=1`). Options: `+model=0|1|2|3`, `+turbo=1`, `+frames=N`, `+keys=text`
-(`~` = RETURN), `+keystart=N`, `+wide=1`, `+vmode=0|1|2` (50 Hz Lynx, 60 Hz, 50 Hz std),
+(`~` = RETURN), `+keystart=N`, `+wide=1`, `+vmode=0|1|2|3` (50 Hz, 60 Hz, 50 Hz std, 50 Hz locked),
 `+locklog=N` (HDMI phase error of the first N Lynx frames), `+tap=file.tap` (tape played by
 `lynx_tap`, with `+tapturbo=1` for 4x; the position is shown every 20 frames). `+usb=text` types the text on a
 simulated AZERTY USB keyboard, through `lynx_companion_hid` (`|` = one-second pause, `+usbfast=1`:

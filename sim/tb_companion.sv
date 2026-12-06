@@ -197,6 +197,7 @@ module tb_companion;
         send(1, 8'd4, "M", 8'd3, 2);           if (model !== 2'd3) begin errors = errors + 1; $display("FAIL model 128K"); end
         send(1, 8'd4, "V", 8'd1, 2);           if (v60 != 2'd1) begin errors = errors + 1; $display("FAIL 60 Hz"); end
         send(1, 8'd4, "V", 8'd2, 2);           if (v60 != 2'd2) begin errors = errors + 1; $display("FAIL 50 Hz std"); end
+        send(1, 8'd4, "V", 8'd3, 2);           if (v60 != 2'd3) begin errors = errors + 1; $display("FAIL 50 Hz locked"); end
         send(1, 8'd4, "R", 8'd0, 2);           if (sys_reset !== 0) begin errors = errors + 1; $display("FAIL reset"); end
         // identity: 5c 42 00
         @(posedge clk); din <= 0; start <= 1; sys_strobe <= 1; @(posedge clk); start <= 0; sys_strobe <= 0;

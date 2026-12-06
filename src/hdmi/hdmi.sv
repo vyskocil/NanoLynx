@@ -98,15 +98,17 @@ wire [39:0] vtiming2  = { 10'd501, 10'd400,  10'd5,  10'd5 };
 wire [7:0] cea2 = 8'd2;
 
 // CEA VIC 19/4: 1280x720p at 50/60 Hz. Both use a 74.25 MHz pixel clock.
-// NanoLynx: VIC 19 is the standard 1980 x 750. Locked to the Lynx
-// (rate_lynx), lynx_video_hdmi gives each line's length (1987 to 1992 clocks,
-// 49.761 Hz on average, the Lynx 48K's rate; 1974 to 1979, 50.080 Hz, for the
-// 128K) through frame_width_override; hsync then starts 449 (128K: 436) clocks
-// after the picture and only the back porch varies (218 to 223 clocks instead
-// of 220). 60 Hz is the standard VIC 4.
+// NanoLynx: VIC 19 is the standard 1980 x 750. At the Lynx's rate
+// (rate_lynx), lynx_video_hdmi gives the line length through
+// frame_width_override and hsync starts 449 (128K: 437) clocks after the
+// picture: fixed lines of 1989 (128K: 1977, as NanoQL) have the standard
+// back porch of 220 clocks; locked to the Lynx, lines of 1987 to 1992 clocks
+// (49.761 Hz on average, the Lynx 48K's rate; 1974 to 1979, 50.080 Hz, for
+// the 128K) vary only in their back porch (218 to 223). 60 Hz is the
+// standard VIC 4.
 wire [43:0] htiming3 = {rate_60 ? 11'd1650 : 11'd1980,
                         11'd1280,
-                        rate_60 ? 11'd110 : rate_lynx ? (rate_lynx128 ? 11'd436 : 11'd449) : 11'd440,
+                        rate_60 ? 11'd110 : rate_lynx ? (rate_lynx128 ? 11'd437 : 11'd449) : 11'd440,
                         11'd40};
 wire [39:0] vtiming3 = {10'd750, 10'd720, 10'd5, 10'd5};
 wire [7:0] cea3 = rate_60 ? 8'd4 : 8'd19;

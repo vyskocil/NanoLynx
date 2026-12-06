@@ -874,7 +874,7 @@ module nanolynx_top (
         .clk_pixel(clk_hdmi),
         .reset(hdmi_reset),
         .video_60hz(video_mode == 2'd1),
-        .video_lynx(video_mode == 2'd0),
+        .video_lynx(video_mode == 2'd0 || video_mode == 2'd3),
         .video_lynx128(hdmi_m128),
         .line_width(hdmi_line_width),
         .rgb(osd_rgb),

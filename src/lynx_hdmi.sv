@@ -14,7 +14,7 @@ module lynx_hdmi #(
     input  wire        clk_pixel,
     input  wire        reset,
     input  wire        video_60hz,
-    input  wire        video_lynx,     // 50 Hz locked to the Lynx (line_width from lynx_video_hdmi)
+    input  wire        video_lynx,     // 50 Hz at the Lynx's rate (line_width from lynx_video_hdmi)
     input  wire        video_lynx128,  // ... to the Lynx 128K (shorter lines)
     input  wire [10:0] line_width,
     input  wire [23:0] rgb,
