@@ -172,6 +172,8 @@ broche 29 ──[ 2,2 kΩ ]──┬──[ 10 µF + ]──┬─►  2  son dr
 | Machine › Reset Lynx | |
 | Display › HDMI (toujours 720p) | 50 Hz (défaut : lignes fixes au plus près du rythme du Lynx, comme NanoQL ; marche avec les cartes de capture) / 60 Hz / 50 Hz std (720p 50 Hz standard) / 50 Hz lock (verrouillé exactement sur le Lynx, sans glissement ; lignes de longueur variable, que certains écrans et cartes de capture refusent) |
 | Display › Aspect | Original (forme d'image du Lynx, 864 x 704) / Wide (1024 x 704) |
+| Display › Smoothing | Off (défaut) / On : lissage horizontal ; un pixel HDMI à cheval sur deux pixels du Lynx prend un peu des deux, et tous les traits ont la même épaisseur (sans effet en Wide, dont l'échelle est entière) |
+| Display › Scanlines | Off (défaut) / Light / Medium / Strong : lignes sombres d'un écran cathodique. Chaque ligne du Lynx occupe alors exactement 3 lignes HDMI (lignes 5 à 244 sur 720 : exactement les 24 rangées de texte de 10 lignes de la ROM ; un programme qui dessine sur les lignes 0 à 4 ou 245 à 255 les perd), Original passe à 944 x 720 |
 | Display › Tape info | On (défaut) / Off : nom du fichier suivant sur la cassette et commande à taper ; la ligne s'efface 10 s après son dernier changement et revient pendant la lecture |
 | Display › Debug | ligne de diagnostic en bas de l'écran (voir « Mise au point sur carte ») |
 | Input › USB keyboard | QWERTY (touches à la place du Lynx) / AZERTY (caractères inscrits) |
@@ -329,6 +331,14 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
   un tampon de deux lignes, puis l'agrandit. Les adresses sont celles du 6845 : au début de chaque image du Lynx, le
   côté Lynx relève l'adresse de départ que le 6845 vient de prendre dans R12/R13, ainsi que R1, R6 et
   R9 ; l'image HDMI parcourt ensuite les rangées de R9+1 lignes à partir de là.
+- **Mise à l'échelle** : en *Original*, un pixel du Lynx devient 3,375 x 2,75 pixels HDMI (rapport
+  1,23:1, celui d'un vrai Lynx sur une télé PAL : 7,375 MHz / 6 MHz). Au plus proche voisin, il fait
+  donc 3 ou 4 pixels de large et 2 ou 3 lignes de haut. Avec *Smoothing*, la part d'un pixel HDMI
+  dans le pixel suivant du Lynx est une fraction exacte (huitièmes ici, seizièmes sur le 128K) : sa
+  couleur est le mélange des deux, sans multiplieur. Avec *Scanlines*, l'échelle verticale passe à 3
+  pour que les lignes sombres soient régulières, et la largeur à 944 (x 59/16, même rapport 1,23:1) ;
+  les trois lignes HDMI d'une ligne du Lynx sont à 7/8, 8/8, 6/8 de leur niveau (Light), 6/8, 8/8,
+  4/8 (Medium) ou 5/8, 8/8, 2/8 (Strong).
 - **Fréquence** : NanoQL a corrigé les saccades en 50 Hz en rapprochant sa sortie (50,076 Hz) de la
   fréquence du QL (50,080 Hz). Le Lynx tourne à 49,761 Hz (48 x 314 caractères à 0,75 MHz), soit
   exactement 1 492 128 périodes de 74,25 MHz, car les deux horloges viennent du quartz 27 MHz de la
@@ -353,8 +363,8 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
 
   | Ressource | Utilisation |
   |---|---:|
-  | Logique | 15 626 / 20 736 (75 %) |
-  | Registres | 6 383 / 15 915 (40 %) |
+  | Logique | 16 262 / 20 736 (79 %) |
+  | Registres | 6 544 / 15 915 (42 %) |
   | BSRAM | 43 / 46 (93 %) |
   | rPLL | 2 / 2 |
 
@@ -385,9 +395,18 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
   12 h 34) : aucun chemin en échec, 49,65 MHz pour le domaine à 48 MHz, 78,03 MHz pour le domaine HDMI
   (pire marge +0,65 ns) ; elle ajoute environ 450 cellules logiques et 2 blocs BSRAM (le tampon de
   ligne Péritel et la seconde copie du menu F12). Avec le 50 Hz à lignes fixes par défaut
-  (compilation du 6 décembre, 17 h 49 ; chiffres du tableau) : aucun chemin en échec, 51,13 MHz pour
+  (compilation du 6 décembre, 17 h 49) : aucun chemin en échec, 51,13 MHz pour
   le domaine à 48 MHz, 75,68 MHz pour le domaine HDMI (pire marge +0,26 ns, de la ligne cassette vers
-  la ligne de diagnostic).
+  la ligne de diagnostic). Avec le lissage et les scanlines (14 décembre) : la première compilation
+  manquait 0,45 ns à 74,25 MHz (71,87 MHz), du réglage Scanlines à travers le calcul du mélange
+  jusqu'aux niveaux ; la géométrie est maintenant en registre et le calcul en quatre étages au lieu
+  de trois, le premier travaillant un pixel à l'avance (image identique en simulation). Compilation
+  suivante : aucun chemin en échec, 51,43 MHz pour le domaine à 48 MHz, 77,21 MHz pour le domaine
+  HDMI (pire marge +0,52 ns). Après le recalage de la fenêtre des scanlines sur les lignes 5 à 244
+  (compilation du 14 décembre, 15 h 58, chiffres du tableau) : aucun chemin en échec, mais de peu ;
+  48,22 MHz pour le domaine à 48 MHz, 74,28 MHz pour le domaine HDMI (pire marge +0,006 ns, dans la
+  ligne cassette). Seule une constante a changé : l'écart vient du placement, qui varie d'une
+  compilation à l'autre.
 
 | Fichier | Origine |
 |---|---|
@@ -449,7 +468,7 @@ sh sim/run_disk.sh
 → Lynx → rendu HDMI ligne par ligne → images `sim/out/*.ppm` (les lignes du Lynx telles que le rendu
 les lit, `*_scart.ppm` pour la sortie Péritel telle que ses broches la donnent, comparée au HDMI à
 chaque image, et `hdmi_720p.ppm` avec `+hdmi=1`). Options : `+model=0|1|2|3`, `+turbo=1`, `+frames=N`,
-`+keys=texte` (`~` = RETURN), `+keystart=N`, `+wide=1`, `+vmode=0|1|2|3` (50 Hz,
+`+keys=texte` (`~` = RETURN), `+keystart=N`, `+wide=1`, `+smooth=1`, `+scan=0|1|2|3`, `+vmode=0|1|2|3` (50 Hz,
 60 Hz, 50 Hz std, 50 Hz verrouillé), `+locklog=N` (erreur de phase HDMI des N premières images du Lynx), `+tap=fichier.tap` (cassette lue
 par `lynx_tap`, avec `+tapturbo=1` pour le 4x ; la position s'affiche toutes les 20 images).
 `+usb=texte` tape le texte sur un clavier USB AZERTY simulé, à travers `lynx_companion_hid`
@@ -651,6 +670,8 @@ pin 29 ──[ 2.2 kΩ ]──┬──[ 10 µF + ]──┬──►  2  sound 
 | Machine › Reset Lynx | |
 | Display › HDMI (always 720p) | 50 Hz (default: fixed lines as close as possible to the Lynx's rate, as NanoQL; works with capture cards) / 60 Hz / 50 Hz std (standard 720p 50 Hz) / 50 Hz lock (locked exactly on the Lynx, no slipping; lines of changing length, which some screens and capture cards refuse) |
 | Display › Aspect | Original (the Lynx's picture shape, 864 x 704) / Wide (1024 x 704) |
+| Display › Smoothing | Off (default) / On: horizontal smoothing; an HDMI pixel straddling two Lynx pixels takes some of both, and all strokes get the same width (no effect in Wide, whose scale is whole) |
+| Display › Scanlines | Off (default) / Light / Medium / Strong: the dark lines of a CRT. Each Lynx line then takes exactly 3 HDMI lines (lines 5 to 244 out of 720: exactly the ROM's 24 text rows of 10 lines; a program drawing on lines 0 to 4 or 245 to 255 loses them), Original becomes 944 x 720 |
 | Display › Tape info | On (default) / Off: name of the next file on the tape and the command to type; the line clears 10 s after its last change and comes back during loading |
 | Display › Debug | diagnostic line at the bottom of the screen (see "Debugging on the board") |
 | Input › USB keyboard | QWERTY (keys in the Lynx's places) / AZERTY (printed characters) |
@@ -805,6 +826,13 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
   addresses are the 6845's: at the start of each Lynx frame, the Lynx side records the start address
   the 6845 has just taken from R12/R13, and R1, R6 and R9; the HDMI frame then walks rows of R9+1
   lines from there.
+- **Scaling**: in *Original*, a Lynx pixel becomes 3.375 x 2.75 HDMI pixels (ratio 1.23:1, a real
+  Lynx's on a PAL TV: 7.375 MHz / 6 MHz). With nearest neighbour it is therefore 3 or 4 pixels wide
+  and 2 or 3 lines tall. With *Smoothing*, the part of an HDMI pixel in the next Lynx pixel is an
+  exact fraction (eighths here, sixteenths on the 128K): its colour is the mix of both, without a
+  multiplier. With *Scanlines*, the vertical scale becomes 3 so the dark lines are even, and the
+  width 944 (x 59/16, the same 1.23:1 ratio); the three HDMI lines of a Lynx line are at 7/8, 8/8,
+  6/8 of their level (Light), 6/8, 8/8, 4/8 (Medium) or 5/8, 8/8, 2/8 (Strong).
 - **Rate**: NanoQL fixed the judder at 50 Hz by bringing its output (50.076 Hz) close to the QL's rate
   (50.080 Hz). The Lynx runs at 49.761 Hz (48 x 314 characters at 0.75 MHz), which is exactly
   1,492,128 periods of 74.25 MHz, because both clocks come from the board's 27 MHz crystal. In
@@ -828,8 +856,8 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
 
   | Resource | Use |
   |---|---:|
-  | Logic | 15,626 / 20,736 (75 %) |
-  | Registers | 6,383 / 15,915 (40 %) |
+  | Logic | 16,262 / 20,736 (79 %) |
+  | Registers | 6,544 / 15,915 (42 %) |
   | BSRAM | 43 / 46 (93 %) |
   | rPLL | 2 / 2 |
 
@@ -857,9 +885,17 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
   audio packets). Its video memory adds 16 BSRAM blocks. With the SCART output (build of 6 December,
   12:34): no failing path, 49.65 MHz for the 48 MHz domain, 78.03 MHz for the HDMI domain (worst slack
   +0.65 ns); it adds about 450 logic cells and 2 BSRAM blocks (the SCART line buffer and the F12
-  menu's second copy). With fixed lines as the 50 Hz default (build of 6 December, 17:49; figures in
-  the table): no failing path, 51.13 MHz for the 48 MHz domain, 75.68 MHz for the HDMI domain (worst
-  slack +0.26 ns, from the tape line to the debug line).
+  menu's second copy). With fixed lines as the 50 Hz default (build of 6 December, 17:49): no
+  failing path, 51.13 MHz for the 48 MHz domain, 75.68 MHz for the HDMI domain (worst
+  slack +0.26 ns, from the tape line to the debug line). With smoothing and scanlines (14 December):
+  the first build missed 74.25 MHz by 0.45 ns (71.87 MHz), from the Scanlines setting through the mix
+  computation to the levels; the geometry is now registered and the computation takes four stages
+  instead of three, the first working one pixel ahead (same picture in simulation). Next build: no
+  failing path, 51.43 MHz for the 48 MHz domain, 77.21 MHz for the HDMI domain (worst slack
+  +0.52 ns). After moving the scanline window to lines 5 to 244 (build of 14 December, 15:58, figures
+  in the table): no failing path, but only just; 48.22 MHz for the 48 MHz domain, 74.28 MHz for the
+  HDMI domain (worst slack +0.006 ns, in the tape line). Only a constant changed: the gap comes from
+  placement, which varies from one build to the next.
 
 | File | Origin |
 |---|---|
@@ -921,7 +957,7 @@ sh sim/run_disk.sh
 line-by-line HDMI renderer → pictures `sim/out/*.ppm` (the Lynx lines as the renderer reads them, and
 `*_scart.ppm` for the SCART output as its pins give it, compared with HDMI at each frame, and
 `hdmi_720p.ppm` with `+hdmi=1`). Options: `+model=0|1|2|3`, `+turbo=1`, `+frames=N`, `+keys=text`
-(`~` = RETURN), `+keystart=N`, `+wide=1`, `+vmode=0|1|2|3` (50 Hz, 60 Hz, 50 Hz std, 50 Hz locked),
+(`~` = RETURN), `+keystart=N`, `+wide=1`, `+smooth=1`, `+scan=0|1|2|3`, `+vmode=0|1|2|3` (50 Hz, 60 Hz, 50 Hz std, 50 Hz locked),
 `+locklog=N` (HDMI phase error of the first N Lynx frames), `+tap=file.tap` (tape played by
 `lynx_tap`, with `+tapturbo=1` for 4x; the position is shown every 20 frames). `+usb=text` types the text on a
 simulated AZERTY USB keyboard, through `lynx_companion_hid` (`|` = one-second pause, `+usbfast=1`:

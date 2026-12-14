@@ -497,14 +497,19 @@ module tb_lynx_boot;
     wire [10:0] hx;
     wire [9:0]  hy;
     wire [23:0] hrgb, boot_rgb;
-    integer vmode_arg;
-    initial if (!$value$plusargs("vmode=%d", vmode_arg)) vmode_arg = 0;
+    integer vmode_arg, smooth_arg, scan_arg;
+    initial begin
+        if (!$value$plusargs("vmode=%d", vmode_arg)) vmode_arg = 0;
+        if (!$value$plusargs("smooth=%d", smooth_arg)) smooth_arg = 0;
+        if (!$value$plusargs("scan=%d", scan_arg)) scan_arg = 0;
+    end
     wire [10:0] hline_w;
     wire hlocked;
     lynx_video_hdmi hdmi_video (
         .clk_sys(clk), .lynx_de(vid_de), .lynx_vsync(vs), .lynx_ma(vid_ma), .lynx_regs(vid_regs),
         .lynx_altg(vid_altg), .lynx_off(vid_off), .clk_hdmi(clk_hdmi), .reset(sys_reset),
-        .video_mode(vmode_arg[1:0]), .video_wide(wide_arg[0]), .vram_a2(vid_a2), .vram_q2(vid_q2),
+        .video_mode(vmode_arg[1:0]), .video_wide(wide_arg[0]),
+        .video_smooth(smooth_arg[0]), .video_scan(scan_arg[1:0]), .vram_a2(vid_a2), .vram_q2(vid_q2),
         .vram_a3(vid_a3), .vram_q3(vid_q3), .vram_a4(vid_a4), .vram_q4(vid_q4), .lynx_m128(vid_m128),
         .line_width(hline_w), .locked(hlocked), .frame_m128(),
         .x(hx), .y(hy), .rgb(hrgb),
@@ -574,21 +579,21 @@ module tb_lynx_boot;
         .clk(clk_hdmi), .enable(1'b1), .x(hx), .y(hy), .pc(lynx.dbg_pc), .flags(8'b01100101),
         .frames(8'h3c), .events(32'h01020304), .trace(lynx.dbg_trace), .rgb_in(trgb), .rgb_out(drgb_full)
     );
-    reg [2:0] hframe [0:1279][0:719];
+    reg [23:0] hframe [0:1279][0:719];   // 8 bits a colour: smoothing and scanlines
     reg [0:0] bframe [0:1279][0:719];
     integer hfd, hxx, hyy, hdmi_frames = 0;
     reg hdmi_dump = 1'b0;
     always @(posedge clk_hdmi) begin
         if (hx < 1280 && hy < 720) begin
-            hframe[hx][hy] <= {drgb[23], drgb[15], drgb[7]};
+            hframe[hx][hy] <= drgb;
             bframe[hx][hy] <= boot_rgb[23];
         end
         if (hx == 0 && hy == 720 && hdmi_dump) begin
             hfd = $fopen("sim/out/hdmi_720p.ppm", "w");
-            $fwrite(hfd, "P3\n1280 720\n1\n");
+            $fwrite(hfd, "P3\n1280 720\n255\n");
             for (hyy = 0; hyy < 720; hyy = hyy + 1)
                 for (hxx = 0; hxx < 1280; hxx = hxx + 1)
-                    $fwrite(hfd, "%0d %0d %0d\n", hframe[hxx][hyy][2], hframe[hxx][hyy][1], hframe[hxx][hyy][0]);
+                    $fwrite(hfd, "%0d %0d %0d\n", hframe[hxx][hyy][23:16], hframe[hxx][hyy][15:8], hframe[hxx][hyy][7:0]);
             $fclose(hfd);
             hfd = $fopen("sim/out/hdmi_boot.ppm", "w");
             $fwrite(hfd, "P1\n1280 720\n");

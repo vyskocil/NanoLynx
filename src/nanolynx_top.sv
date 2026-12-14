@@ -144,8 +144,8 @@ module nanolynx_top (
 
     wire [1:0] cfg_system_reset;
     wire       cfg_paused, cfg_cas_off, cfg_tape_normal, cfg_tape_audio, cfg_tape_rewind;
-    wire [1:0] cfg_video_mode;
-    wire       cfg_video_wide, cfg_azerty, cfg_swap_joy, cfg_debug, cfg_tape_info;
+    wire [1:0] cfg_video_mode, cfg_video_scan;
+    wire       cfg_video_wide, cfg_video_smooth, cfg_azerty, cfg_swap_joy, cfg_debug, cfg_tape_info;
     wire [1:0] cfg_model;
     wire       companion_status_seen, companion_config_seen;
 
@@ -169,6 +169,8 @@ module nanolynx_top (
         .tape_rewind(cfg_tape_rewind),
         .video_mode(cfg_video_mode),
         .video_wide(cfg_video_wide),
+        .video_smooth(cfg_video_smooth),
+        .video_scan(cfg_video_scan),
         .azerty(cfg_azerty),
         .swap_joy(cfg_swap_joy),
         .debug_line(cfg_debug),
@@ -727,11 +729,16 @@ module nanolynx_top (
     //=== video and audio ========================================================================
 
     reg [1:0] mode_s1 = 2'd0, mode_s2 = 2'd0, video_mode = 2'd0;
-    reg [2:0] wide_sync = 3'd0, boot_sync = 3'b111, debug_sync = 3'd0, tinfo_sync = 3'd0;
+    reg [1:0] scan_s1 = 2'd0, scan_s2 = 2'd0, video_scan = 2'd0;
+    reg [2:0] wide_sync = 3'd0, smooth_sync = 3'd0, boot_sync = 3'b111, debug_sync = 3'd0, tinfo_sync = 3'd0;
     always @(posedge clk_hdmi) begin
         mode_s1 <= cfg_video_mode;          // a 2-bit choice: take it once two samples agree
         mode_s2 <= mode_s1;
         if (mode_s1 == mode_s2) video_mode <= mode_s2;
+        scan_s1 <= cfg_video_scan;
+        scan_s2 <= scan_s1;
+        if (scan_s1 == scan_s2) video_scan <= scan_s2;
+        smooth_sync <= {smooth_sync[1:0], cfg_video_smooth};
         wide_sync <= {wide_sync[1:0], cfg_video_wide};
         boot_sync <= {boot_sync[1:0], boot_screen};
         debug_sync <= {debug_sync[1:0], cfg_debug};
@@ -765,6 +772,8 @@ module nanolynx_top (
         .reset     (hdmi_reset),
         .video_mode(video_mode),
         .video_wide(wide_sync[2]),
+        .video_smooth(smooth_sync[2]),
+        .video_scan(video_scan),
         .vram_a2   (vid_a2),
         .vram_q2   (vid_q2),
         .vram_a3   (vid_a3),

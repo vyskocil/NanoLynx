@@ -53,7 +53,18 @@
 //             shape (PAL square pixels are 7.375 MHz: 236:189, Lynx48_MiSTer);
 //             128K 512 x 256 in the same 864 x 704 (x 27/16)
 //   Wide:     256 x 256 -> 1024 x 704 (x 4, x 11/4); 128K x 2
-// Nearest-neighbour phase accumulators, as in NanoQL's ql_hdmi_window.
+//   With scanlines, every Lynx line takes exactly 3 HDMI lines, so the dark
+//   lines are even: Lynx lines 5-244 -> HDMI lines 0-719, exactly the ROM's
+//   24 text rows of 10 lines (it leaves lines 0-4 and 245-251 blank; a
+//   program drawing there loses them), and Original becomes
+//   256 -> 944 (x 59/16, the same 1.23:1 pixel), 128K 512 -> 944. The three
+//   lines of a Lynx line are dimmed to f / 8 of their level: top, middle,
+//   bottom 7/8/6, 6/8/4 or 5/8/2 for Light, Medium, Strong.
+// Phase accumulators, as in NanoQL's ql_hdmi_window: nearest neighbour, or
+// with smoothing on, an HDMI pixel that straddles two Lynx pixels takes both
+// in proportion (the overlap is an exact fraction: eighths at x 27/8,
+// sixteenths at x 27/16 and x 59/16, 32nds at x 59/32). Wide (x 4, x 2)
+// never straddles.
 //
 // x / y count exactly like hdmi.sv's cx / cy (same reset, same line_width),
 // so they can also position the OSD.
@@ -82,6 +93,8 @@ module lynx_video_hdmi (
     input  wire        reset,
     input  wire [1:0]  video_mode,   // 0 50 Hz fixed lines, 1 60 Hz, 2 50 Hz standard, 3 50 Hz locked
     input  wire        video_wide,   // synchronous to clk_hdmi
+    input  wire        video_smooth, // horizontal smoothing (synchronous to clk_hdmi)
+    input  wire [1:0]  video_scan,   // scanlines Off / Light / Medium / Strong (synchronous)
     output reg  [13:0] vram_a2,      // video RAM port 1, read one clock later
     input  wire [7:0]  vram_q2,
     output reg  [13:0] vram_a3,
@@ -236,7 +249,14 @@ module lynx_video_hdmi (
     localparam [9:0]  WIN_H   = 10'd704;      // 256 * 11 / 4
     localparam [10:0] FETCH_X = 11'd1200;     // after the window, before the shortest line ends
 
-    wire next_in_v = (next_y >= WIN_TOP) && (next_y < WIN_TOP + WIN_H);
+    // With scanlines the walk starts 15 HDMI lines (5 Lynx lines) before the picture, in the
+    // vertical blanking, and steps 4 / 12 instead of 4 / 11.
+    localparam [9:0]  SCAN_TOP = 10'd735;     // 750 - 15
+    wire       scan      = video_scan != 2'd0;
+    wire [9:0] walk_top  = scan ? SCAN_TOP : WIN_TOP;
+    wire       next_in_v = scan ? (next_y >= SCAN_TOP) || (next_y < 10'd720)
+                                : (next_y >= WIN_TOP) && (next_y < WIN_TOP + WIN_H);
+    wire [4:0] v_den     = scan ? 5'd12 : 5'd11;
 
     reg  [3:0]  phase_y;
     reg  [8:0]  src_y;                        // Lynx line of the fetched HDMI line
@@ -253,6 +273,7 @@ module lynx_video_hdmi (
     reg  [6:0]  fcount;
     reg         fbank;
     reg  [1:0]  line_ok;                      // per buffer half: a displayed Lynx line
+    reg  [1:0]  line_ph0, line_ph1;           // per buffer half: line within the Lynx line (scanlines)
     reg         fetch_ok;
 
     wire [5:0]  fcol  = fcount[6:1];
@@ -276,12 +297,14 @@ module lynx_video_hdmi (
             fcount <= 7'd0;
             fbank <= 1'b0;
             line_ok <= 2'b00;
+            line_ph0 <= 2'd0;
+            line_ph1 <= 2'd0;
             fetch_ok <= 1'b0;
         end else begin
             fetch_go <= 1'b0;
             if (x == FETCH_X) begin
                 fbank <= next_y[0];
-                if (next_y == WIN_TOP) begin
+                if (next_y == walk_top) begin
                     phase_y <= 4'd0;
                     src_y <= 9'd0;
                     row <= 9'd0;
@@ -291,8 +314,8 @@ module lynx_video_hdmi (
                     m128 <= new_m128;
                     fetch_go <= 1'b1;
                 end else if (next_in_v) begin
-                    if (sum_y >= 5'd11) begin
-                        phase_y <= sum_y[3:0] - 4'd11;
+                    if (sum_y >= v_den) begin
+                        phase_y <= sum_y[3:0] - v_den[3:0];
                         src_y <= src_y + 9'd1;
                         if (ra >= r9) begin
                             ra <= 5'd0;
@@ -312,6 +335,8 @@ module lynx_video_hdmi (
                 fcount <= 7'd0;
                 fetch_ok <= !src_y[8] && (row < {2'b00, r6});
                 line_ok[fbank] <= !src_y[8] && (row < {2'b00, r6});
+                if (fbank) line_ph1 <= phase_y[3:2];  // 0, 1, 2 with scanlines (phase 0, 4, 8)
+                else       line_ph0 <= phase_y[3:2];
             end else if (fetching) begin
                 fcount <= fcount + 7'd1;
                 if (fcount == 7'd127)
@@ -430,28 +455,45 @@ module lynx_video_hdmi (
         crt_q <= crt_buf[crt_raddr];
 
     //--- scaler ----------------------------------------------------------------------------------
-    // Source x advances 8 / h_den per HDMI pixel (16 / h_den on the 128K's 512-pixel lines).
+    // Source x advances hstep / h_den per HDMI pixel: 8 / 27 (Original), 8 / 32 (Wide),
+    // 16 / 59 (Original with scanlines); twice that on the 128K's 512-pixel lines.
+    // Four stages, the first one a clock ahead (it works on x + 1), so rgb still comes three
+    // clocks after x / y. The geometry is registered: it only changes with the menu.
 
-    wire [10:0] win_left = video_wide ? 11'd128 : 11'd208;
-    wire [10:0] win_w    = video_wide ? 11'd1024 : 11'd864;
-    wire [5:0]  h_den    = video_wide ? 6'd32 : 6'd27;
+    reg         orig3 = 1'b0;
+    reg  [10:0] win_l1 = 11'd207, win_r1 = 11'd1071;   // window, one pixel early
+    reg  [5:0]  h_den = 6'd27;
+    reg  [6:0]  hstep = 7'd8;
+    reg  [1:0]  hstep_k = 2'd2;                        // 8 - log2 hstep - 3
+    always @(posedge clk_hdmi) begin
+        orig3 <= scan && !video_wide;
+        win_l1 <= video_wide ? 11'd127 : orig3 ? 11'd167 : 11'd207;
+        win_r1 <= video_wide ? 11'd1151 : orig3 ? 11'd1111 : 11'd1071;
+        h_den <= video_wide ? 6'd32 : orig3 ? 6'd59 : 6'd27;
+        hstep <= {orig3 && m128, orig3 ^ m128, !orig3 && !m128, 3'd0};   // 32, 16 or 8
+        hstep_k <= {!orig3 && !m128, orig3 ^ m128};                    // 0, 1 or 2
+    end
 
-    wire in_h = (x >= win_left) && (x < win_left + win_w);
-    wire in_v = (y >= WIN_TOP) && (y < WIN_TOP + WIN_H);
+    wire in_h = (x >= win_l1) && (x < win_r1);
+    wire in_v = scan ? (y < 10'd720) : (y >= WIN_TOP) && (y < WIN_TOP + WIN_H);
 
+    // stage 1: where the HDMI pixel starts in the Lynx line
     reg  [5:0] phase_x;
     reg  [8:0] src_x;
     reg        area;
-    wire [6:0] sum_x = {1'b0, phase_x} + (m128 ? 7'd16 : 7'd8);
+    reg  [3:0] f_line;                        // this line's level in eighths (scanlines)
+    wire [6:0] sum_x = {1'b0, phase_x} + hstep;          // right edge of this HDMI pixel
+    wire [1:0] line_ph = y[0] ? line_ph1 : line_ph0;
 
     always @(posedge clk_hdmi) begin
         if (reset) begin
             phase_x <= 6'd0;
             src_x <= 9'd0;
             area <= 1'b0;
+            f_line <= 4'd8;
         end else begin
             area <= in_h && in_v && line_ok[y[0]];
-            if (x == win_left) begin
+            if (x == win_l1) begin
                 phase_x <= 6'd0;
                 src_x <= 9'd0;
             end else if (in_h) begin
@@ -461,19 +503,72 @@ module lynx_video_hdmi (
                 end else
                     phase_x <= sum_x[5:0];
             end
+            if (!scan || line_ph == 2'd1)
+                f_line <= 4'd8;
+            else if (line_ph == 2'd0)                // top: 7, 6, 5 eighths
+                f_line <= 4'd8 - {2'd0, video_scan};
+            else                                     // bottom: 6, 4, 2 eighths
+                f_line <= 4'd8 - {1'b0, video_scan, 1'b0};
         end
     end
 
-    // same latency as the former frame buffer: rgb three clocks after x / y
-    reg [23:0] word;
-    reg [2:0]  bit_q;
-    reg        area_q;
+    // Stage 2 reads the word holding the next Lynx pixel (src_x + 1); the current one is in it
+    // too, or in the word read before (word_prev) when src_x ends a character. src_x moves less
+    // than one Lynx pixel per HDMI pixel, so word_prev is always the character before.
+    // It also takes the part of the HDMI pixel in that next Lynx pixel (over, of hstep).
+    wire [2:0]  sx_lo  = src_x[2:0];
+    wire [2:0]  nx_lo  = sx_lo + 3'd1;
+    wire [5:0]  n_word = src_x[8:3] + {5'd0, &sx_lo};
+    wire [6:0]  over_w = sum_x - {1'b0, h_den};
+
+    reg [23:0] word, word_prev;
+    reg [5:0]  word_a;
+    reg [2:0]  bit_c, bit_n;
+    reg [4:0]  over;
+    reg        use_prev, straddle, area_2;
     always @(posedge clk_hdmi) begin
-        word <= line_buf[{y[0], src_x[8:3]}];
-        bit_q <= ~src_x[2:0];                         // bit 7 first, as video_48k shifted out
-        area_q <= area;
-        rgb <= area_q ? {{8{word[16 + bit_q]}}, {8{word[8 + bit_q]}}, {8{word[bit_q]}}}
-                      : 24'h000000;
+        word <= line_buf[{y[0], n_word}];
+        word_a <= n_word;
+        if (n_word != word_a)
+            word_prev <= word;
+        bit_c <= ~sx_lo;                              // bit 7 first, as video_48k shifted out
+        bit_n <= ~nx_lo;
+        use_prev <= &sx_lo;
+        straddle <= sum_x > {1'b0, h_den};
+        over <= over_w[4:0];
+        area_2 <= area;
     end
+
+    // Stage 3: the two Lynx pixels, and the levels. The next pixel's share in 1/256 is
+    // over << (8 - log2 hstep); times f_line / 8 that is over x f_line << hstep_k.
+    wire [7:0]  prod    = over * f_line;                    // at most 31 x 8
+    wire [7:0]  share_n = (hstep_k == 2'd2) ? {prod[5:0], 2'b00} : (hstep_k == 2'd1) ? {prod[6:0], 1'b0} : prod;
+    wire [8:0]  share_c = {f_line, 5'd0} - {1'b0, share_n};
+    wire [23:0] word_c  = use_prev ? word_prev : word;
+
+    reg [2:0]  c_px, n_px;                    // { red, green, blue }
+    reg        mix, area_3;
+    reg [7:0]  lvl_full, lvl_n, lvl_c;
+    always @(posedge clk_hdmi) begin
+        c_px <= {word_c[5'd16 + {2'd0, bit_c}], word_c[5'd8 + {2'd0, bit_c}], word_c[{2'd0, bit_c}]};
+        n_px <= {word[5'd16 + {2'd0, bit_n}], word[5'd8 + {2'd0, bit_n}], word[{2'd0, bit_n}]};
+        mix <= video_smooth && straddle;
+        lvl_full <= f_line[3] ? 8'd255 : {f_line[2:0], 5'd0};
+        lvl_n <= share_n;
+        lvl_c <= share_c[7:0];
+        area_3 <= area_2;
+    end
+
+    // stage 4: rgb, three clocks after x / y as before
+    wire [23:0] mixed;
+    genvar ch;
+    generate
+        for (ch = 0; ch < 3; ch = ch + 1) begin : g_level
+            assign mixed[8 * ch +: 8] = (mix && c_px[ch] != n_px[ch]) ? (n_px[ch] ? lvl_n : lvl_c)
+                                                                      : (c_px[ch] ? lvl_full : 8'd0);
+        end
+    endgenerate
+    always @(posedge clk_hdmi)
+        rgb <= area_3 ? mixed : 24'h000000;
 
 endmodule

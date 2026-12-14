@@ -27,6 +27,8 @@ module lynx_companion_sysctrl (
     output reg        tape_rewind,    // W  Rewind tape (button)
     output reg  [1:0] video_mode,     // V  HDMI 50 Hz / 60 Hz / 50 Hz standard / 50 Hz locked
     output reg        video_wide,     // G  Aspect Original / Wide
+    output reg        video_smooth,   // S  Smoothing Off / On
+    output reg  [1:0] video_scan,     // L  Scanlines Off / Light / Medium / Strong
     output reg        azerty,         // K  USB keyboard QWERTY / AZERTY
     output reg        swap_joy,       // J  Swap joysticks
     output reg        debug_line,     // D  Debug line Off / On
@@ -67,6 +69,8 @@ module lynx_companion_sysctrl (
             tape_rewind <= 1'b0;
             video_mode <= 2'd0;
             video_wide <= 1'b0;
+            video_smooth <= 1'b0;
+            video_scan <= 2'd0;
             azerty <= 1'b0;
             swap_joy <= 1'b0;
             debug_line <= 1'b0;
@@ -114,6 +118,8 @@ module lynx_companion_sysctrl (
                                     "W": tape_rewind <= data_in[0];
                                     "V": video_mode <= data_in[1:0];
                                     "G": video_wide <= data_in[0];
+                                    "S": video_smooth <= data_in[0];
+                                    "L": video_scan <= data_in[1:0];
                                     "K": azerty <= data_in[0];
                                     "J": swap_joy <= data_in[0];
                                     "D": debug_line <= data_in[0];
