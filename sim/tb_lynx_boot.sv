@@ -200,7 +200,8 @@ module tb_lynx_boot;
     end
 
     //--- +usb=<text>: the same text typed on an AZERTY USB keyboard, through lynx_companion_hid
-    //    (Shift / AltGr as a French keyboard needs them; ~ = RETURN, | = 1 s wait).
+    //    (Shift / AltGr as a French keyboard needs them; ~ = RETURN, | = 1 s wait,
+    //    { = Num Lock).
     //    +usbfast=1: every event of a key within 1 ms (the BL616 delivering them together);
     //    otherwise Shift 30 ms before the key, key held +holdms, then +gapms.
     //    +link=<text>: typed as NanoQL Link sends it (US QWERTY key + Shift, command 5,
@@ -249,6 +250,7 @@ module tb_lynx_boot;
                 "!": azerty_key = 16'h0038; "<": azerty_key = 16'h0064; ">": azerty_key = 16'h6964;
                 "@": azerty_key = 16'h6e27; "[": azerty_key = 16'h6e22; "]": azerty_key = 16'h6e2d;
                 "#": azerty_key = 16'h6e20; "^": azerty_key = 16'h6e26;
+                "{": azerty_key = 16'h0053;   // Num Lock: types nothing
                 default: azerty_key = 16'h0000;
             endcase
         end

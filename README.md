@@ -247,6 +247,11 @@ SHIFT LOCK, Fin est la touche End du Lynx.
   d'AltGr absents du Lynx (`~ { | \ }`…) ne donnent rien. Les appuis très rapprochés passent un par
   un, dans l'ordre, environ 60 ms chacun.
 
+Le pavé numérique tape, en QWERTY comme en AZERTY, les mêmes caractères que la rangée principale :
+ses chiffres sans Shift, `.`, `+`, `-`, `*` et `/` (NanoLynx règle le Shift du Lynx pour `+` et `*`),
+et sa touche Entrée fait RETURN. Verr Num ne change rien : le pavé donne toujours ses chiffres, comme
+dans NanoQL (le voyant reste éteint, le firmware du BL616 ne l'allume pas).
+
 Comme dans NanoQL, une touche reste enfoncée au moins 40 ms côté Lynx, même si le relâchement arrive plus
 tôt (la ROM ne voit pas un appui de moins de 10 ms environ), et un rapport USB « tout relâché » remet la
 matrice à zéro si un relâchement s'est perdu.
@@ -472,7 +477,17 @@ chaque image, et `hdmi_720p.ppm` avec `+hdmi=1`). Options : `+model=0|1|2|3`, `+
 60 Hz, 50 Hz std, 50 Hz verrouillé), `+locklog=N` (erreur de phase HDMI des N premières images du Lynx), `+tap=fichier.tap` (cassette lue
 par `lynx_tap`, avec `+tapturbo=1` pour le 4x ; la position s'affiche toutes les 20 images).
 `+usb=texte` tape le texte sur un clavier USB AZERTY simulé, à travers `lynx_companion_hid`
-(`|` = pause d'une seconde, `+usbfast=1` : appui et relâchement envoyés ensemble comme le BL616).
+(`|` = pause d'une seconde, `{` = Verr Num, `+usbfast=1` : appui et relâchement envoyés ensemble comme le BL616).
+
+Après un build Gowin, ce script relit dans `impl/gwsynthesis/NanoLynx.vg` la table des touches du
+clavier USB que Gowin a mise en ROM, et la compare à celle du code :
+
+```bash
+python3 sim/check_hid_rom.py
+```
+
+Une ancienne synthèse remplissait les cases vides de cette ROM avec la touche `1` du Lynx : toute touche
+du PC sans équivalent (Verr Num, F1, Tab…) tapait « 1 » sur la carte, jamais en simulation.
 
 Après une modification du menu `src/companion/nanolynx.xml` :
 
@@ -743,6 +758,11 @@ End is the Lynx's End key.
   `ù`/`%` always `%`, Shift+`$` gives `$`. Only `²` and the AltGr signs the Lynx lacks (`~ { | \ }`…)
   give nothing. Presses very close together go one at a time, in order, about 60 ms each.
 
+The numeric keypad types, in QWERTY and in AZERTY, the same characters as the main keys: its digits
+without Shift, `.`, `+`, `-`, `*` and `/` (NanoLynx sets the Lynx Shift for `+` and `*`), and its
+Enter key is RETURN. Num Lock changes nothing: the keypad always gives its digits, as in NanoQL (its
+light stays off, the BL616 firmware does not turn it on).
+
 As in NanoQL, a key stays down at least 40 ms on the Lynx side, even if its release comes sooner (the
 ROM does not see a press shorter than about 10 ms), and an "all released" USB report clears the matrix
 if a release was lost.
@@ -960,8 +980,18 @@ line-by-line HDMI renderer → pictures `sim/out/*.ppm` (the Lynx lines as the r
 (`~` = RETURN), `+keystart=N`, `+wide=1`, `+smooth=1`, `+scan=0|1|2|3`, `+vmode=0|1|2|3` (50 Hz, 60 Hz, 50 Hz std, 50 Hz locked),
 `+locklog=N` (HDMI phase error of the first N Lynx frames), `+tap=file.tap` (tape played by
 `lynx_tap`, with `+tapturbo=1` for 4x; the position is shown every 20 frames). `+usb=text` types the text on a
-simulated AZERTY USB keyboard, through `lynx_companion_hid` (`|` = one-second pause, `+usbfast=1`:
-press and release sent together as the BL616 does).
+simulated AZERTY USB keyboard, through `lynx_companion_hid` (`|` = one-second pause, `{` = Num Lock,
+`+usbfast=1`: press and release sent together as the BL616 does).
+
+After a Gowin build, this script reads, in `impl/gwsynthesis/NanoLynx.vg`, the USB keyboard's key table
+that Gowin put in a ROM, and compares it with the one in the code:
+
+```bash
+python3 sim/check_hid_rom.py
+```
+
+An earlier synthesis filled the empty entries of that ROM with the Lynx's `1` key: every PC key without
+a Lynx equivalent (Num Lock, F1, Tab…) typed "1" on the board, never in simulation.
 
 After a change to the menu `src/companion/nanolynx.xml`:
 

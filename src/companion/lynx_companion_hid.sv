@@ -34,6 +34,9 @@
 // A character the Lynx lacks gives the other one of its key (e acute and the
 // digit 2: always 2; u grave and %: always %); superscript 2 and AltGr's
 // ~ { | \ } give nothing.
+// The numeric keypad is a character key in QWERTY too (kp_symbol): its digits
+// without Shift, . - / as on the Lynx, * and + with the Lynx's Shift, keypad
+// Enter as Return; Num Lock changes nothing.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 module lynx_companion_hid #(
@@ -194,6 +197,36 @@ module lynx_companion_hid #(
         end
     endfunction
 
+    // Numeric keypad: the same Lynx keys as the main keys' characters, in
+    // QWERTY and AZERTY, Shift or not. The BL616 sends the keypad usages
+    // whatever the Num Lock state (it never sets the Num Lock LED), so the
+    // keypad always types digits, as in NanoQL. Keypad Enter is Return,
+    // by position. Same result layout as fr_symbol.
+    function [9:0] kp_symbol;
+        input [6:0] usage;
+        begin
+            case (usage)
+                7'h54: kp_symbol = {2'b11, 1'b0, LSLASH};   // /
+                7'h55: kp_symbol = {2'b11, 1'b1, LCOLON};   // * (Shift+:)
+                7'h56: kp_symbol = {2'b11, 1'b0, LMINUS};   // -
+                7'h57: kp_symbol = {2'b11, 1'b1, LSEMI};    // + (Shift+;)
+                7'h59: kp_symbol = {2'b11, 1'b0, L1};
+                7'h5a: kp_symbol = {2'b11, 1'b0, L2};
+                7'h5b: kp_symbol = {2'b11, 1'b0, L3};
+                7'h5c: kp_symbol = {2'b11, 1'b0, L4};
+                7'h5d: kp_symbol = {2'b11, 1'b0, L5};
+                7'h5e: kp_symbol = {2'b11, 1'b0, L6};
+                7'h5f: kp_symbol = {2'b11, 1'b0, L7};
+                7'h60: kp_symbol = {2'b11, 1'b0, L8};
+                7'h61: kp_symbol = {2'b11, 1'b0, L9};
+                7'h62: kp_symbol = {2'b11, 1'b0, L0};
+                7'h63: kp_symbol = {2'b11, 1'b0, LDOT};     // .
+                7'h67: kp_symbol = {2'b11, 1'b1, LMINUS};   // = (Shift+-), Mac keypads
+                default: kp_symbol = 10'd0;
+            endcase
+        end
+    endfunction
+
     // { valid, row[3:0], bit[2:0] }
     function [7:0] position;
         input [6:0] usage;
@@ -347,6 +380,23 @@ module lynx_companion_hid #(
         end
     endfunction
 
+    // position() in a block ROM whose 128 entries are written one by one
+    // when the design is elaborated. GowinSynthesis had turned the registered
+    // case itself into that ROM and filled its default entries with 8'h80
+    // (valid, Lynx key 0, the "1"): every PC key without a Lynx key (Num Lock,
+    // F1, Tab, the keypad before kp_symbol) typed "1" on the board, never in
+    // simulation. In LUTs the table cost the timing of the whole design; as a
+    // ROM it costs none. sim/check_hid_rom.py compares the netlist's ROM with
+    // position() after a Gowin build.
+    reg [7:0] position_rom [0:127];
+    integer   pr;
+    reg [6:0] pr7;
+    initial
+        for (pr = 0; pr < 128; pr = pr + 1) begin
+            pr7 = pr;
+            position_rom[pr] = position(pr7);
+        end
+
     // Two input stages keep the 48 MHz paths short: the byte from mcu_spi is
     // registered (a), its key lookups are registered with it (b), and the
     // event logic below works on the b copies. SPI bytes come microseconds
@@ -362,15 +412,19 @@ module lynx_companion_hid #(
     // chords: left by position).
     wire       link_cmd = (command == 8'd5) || (command == 8'd6);
     wire       fr_mode = (azerty && (command == 8'd1)) || link_cmd;
-    wire [7:0] pos_a = position(layout(usage_a, azerty && (command == 8'd1)));
+    wire [6:0] layout_a = layout(usage_a, azerty && (command == 8'd1));
 
     // modifiers of the USB keyboard and of NanoQL Link, for the characters
     reg        pc_lshift, pc_rshift, pc_altgr, link_shift, link_ctrl;
-    wire [9:0] fr_a = !link_cmd ? fr_symbol(usage_a, pc_lshift || pc_rshift, pc_altgr) :
+    // The keypad is a character key in both layouts (kp_symbol).
+    wire [9:0] kp_a = kp_symbol(usage_a);
+    wire [9:0] fr_a = kp_a[9]   ? kp_a :
+                      !link_cmd ? fr_symbol(usage_a, pc_lshift || pc_rshift, pc_altgr) :
                       link_ctrl ? 10'd0 : us_symbol(usage_a, link_shift);
     reg  [6:0] usage = 7'd0;
     reg  [7:0] pos = 8'd0;
     reg  [9:0] fr = 10'd0;
+    reg        kp = 1'b0;
     always @(posedge clk) begin
         strobe_a <= data_strobe;
         start_a <= data_start;
@@ -379,9 +433,12 @@ module lynx_companion_hid #(
         start_b <= start_a;
         data_b <= data_a;
         usage <= usage_a;
-        pos <= pos_a;
+        pos <= position_rom[layout_a];
         fr <= fr_a;
+        kp <= kp_a[9];
     end
+    // this event goes by character: AZERTY, NanoQL Link, or a keypad key
+    wire       char_mode = fr_mode || kp;
     wire       is_modifier = (usage == 7'h69) || (usage == 7'h6d) ||   // Shift
                              (usage == 7'h68) || (usage == 7'h6c);     // Ctrl
     wire       release_in = data_b[7];
@@ -521,8 +578,8 @@ module lynx_companion_hid #(
 
                         // the Lynx key of this event, and whether it is queued
                         k = pos[6:0];
-                        queued = fr_mode && !is_modifier && (fr[9] || pos[7]);
-                        if (fr_mode && fr[9] && release_in) begin
+                        queued = char_mode && !is_modifier && (fr[9] || pos[7]);
+                        if (char_mode && fr[9] && release_in) begin
                             // a character key: the key its press chose
                             found = 1'b0; fi = 2'd0;
                             for (i = 0; i < 4; i = i + 1)
@@ -532,7 +589,7 @@ module lynx_companion_hid #(
                             k = t_key[fi*7 +: 7];
                             queued = found;
                             if (found) t_valid[fi] <= 1'b0;
-                        end else if (fr_mode && fr[9])
+                        end else if (char_mode && fr[9])
                             k = fr[6:0];
 
                         if (queued && !release_in) begin
@@ -562,7 +619,7 @@ module lynx_companion_hid #(
                                 ev_release <= 1'b1;
                                 ev_key <= k;
                             end
-                        end else if (pos[7] && !(fr_mode && fr[9])) begin
+                        end else if (pos[7] && !(char_mode && fr[9])) begin
                             ev_key_valid <= 1'b1;
                             ev_release <= release_in;
                             ev_key <= k;

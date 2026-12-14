@@ -149,6 +149,14 @@ module tb_companion;
         fr_char(8'h69, 8'h1f, 2, 0, 0, "Shift+2 (e acute) -> 2");
         fr_char(8'h00, 8'h34, 3, 0, 1, "u grave -> % (Shift+5)");
         fr_char(8'h69, 8'h30, 1, 1, 1, "Shift+$ (pound) -> $");
+        // numeric keypad (AZERTY): digits without Shift, * and + with the Lynx Shift
+        fr_char(8'h00, 8'h59, 0, 0, 0, "AZERTY KP1 -> 1");
+        fr_char(8'h00, 8'h62, 7, 0, 0, "AZERTY KP0 -> 0");
+        fr_char(8'h69, 8'h5d, 3, 0, 0, "AZERTY Shift+KP5 -> 5");
+        fr_char(8'h00, 8'h55, 8, 5, 1, "AZERTY KP* -> Shift+:");
+        fr_char(8'h00, 8'h57, 7, 5, 1, "AZERTY KP+ -> Shift+;");
+        fr_char(8'h00, 8'h63, 7, 3, 0, "AZERTY KP. -> .");
+        fr_char(8'h00, 8'h58, 9, 3, 0, "AZERTY KP Enter -> Return");
         // a character the Lynx lacks: nothing
         send(0, 8'd1, 8'h35, 0, 1); wait_ms(6); all_up("superscript 2");
         send(0, 8'd1, 8'hb5, 0, 1);
@@ -173,7 +181,20 @@ module tb_companion;
         send(0, 8'd6, 8'd36, 0, 1); wait_ms(4); expect_key(2, 5, 1, "Link A with AZERTY on");
         send(0, 8'd6, 8'd164, 0, 1);           expect_key(2, 5, 0, "Link A up");
         azerty = 0;
-        send(0, 8'd1, 8'h42, 0, 1);            if (!reset_key) begin errors = errors + 1; $display("FAIL F9"); end
+        // numeric keypad (QWERTY): the same Lynx keys
+        fr_char(8'h00, 8'h5f, 5, 0, 0, "QWERTY KP7 -> 7");
+        fr_char(8'h69, 8'h61, 6, 0, 0, "QWERTY Shift+KP9 -> 9");
+        fr_char(8'h00, 8'h56, 8, 0, 0, "QWERTY KP- -> -");
+        fr_char(8'h00, 8'h54, 8, 3, 0, "QWERTY KP/ -> /");
+        fr_char(8'h00, 8'h57, 7, 5, 1, "QWERTY KP+ -> Shift+;");
+        fr_char(8'h00, 8'h55, 8, 5, 1, "QWERTY KP* -> Shift+:");
+        fr_char(8'h00, 8'h58, 9, 3, 0, "QWERTY KP Enter -> Return");
+        send(0, 8'd1, 8'h53, 0, 1); wait_ms(6); all_up("Num Lock: nothing");
+        send(0, 8'd1, 8'hd3, 0, 1);
+        // the keypad in QWERTY leaves the ordinary keys as they were
+        send(0, 8'd1, 8'h13, 0, 1);            expect_key(7, 1, 1, "QWERTY P after keypad");
+        send(0, 8'd1, 8'h93, 0, 1);            expect_key(7, 1, 0, "QWERTY P after keypad up");
+        send(0, 8'd1, 8'h42, 0, 1);           if (!reset_key) begin errors = errors + 1; $display("FAIL F9"); end
         send(0, 8'd1, 8'hc2, 0, 1);            if (reset_key) begin errors = errors + 1; $display("FAIL F9 up"); end
         // NanoQL Link: command 6 with QL contact 37 (USB usage 0x13 = P), command 5 raw usage
         send(0, 8'd6, 8'd37, 0, 1); wait_ms(4); expect_key(7, 1, 1, "Link contact P");
