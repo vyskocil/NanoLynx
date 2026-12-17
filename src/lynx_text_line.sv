@@ -1,6 +1,8 @@
 // One line of 32 characters drawn over the HDMI picture (Display > Tape info).
 // 5x7 glyphs at 2x in 16 x 16 cells, NanoQL's ql_boot_status font with a few
-// more signs; an unknown character is drawn as "?".
+// more signs, and small letters in 5x8 (the eighth row for the tails of g, j, p,
+// q, y), so a tape name shows as it must be typed; an unknown character is
+// drawn as "?".
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 module lynx_text_line #(
@@ -77,6 +79,42 @@ module lynx_text_line #(
         end
     endfunction
 
+    // small letters in 8 rows; everything else is a 7-row glyph over an empty eighth row
+    function automatic [39:0] glyph8;
+        input [7:0] character;
+        begin
+            case (character)
+                "a": glyph8 = {5'b00000,5'b00000,5'b01110,5'b00001,5'b01111,5'b10001,5'b01111,5'b00000};
+                "b": glyph8 = {5'b10000,5'b10000,5'b10110,5'b11001,5'b10001,5'b10001,5'b11110,5'b00000};
+                "c": glyph8 = {5'b00000,5'b00000,5'b01110,5'b10000,5'b10000,5'b10001,5'b01110,5'b00000};
+                "d": glyph8 = {5'b00001,5'b00001,5'b01101,5'b10011,5'b10001,5'b10001,5'b01111,5'b00000};
+                "e": glyph8 = {5'b00000,5'b00000,5'b01110,5'b10001,5'b11111,5'b10000,5'b01110,5'b00000};
+                "f": glyph8 = {5'b00110,5'b01001,5'b01000,5'b11100,5'b01000,5'b01000,5'b01000,5'b00000};
+                "g": glyph8 = {5'b00000,5'b00000,5'b01111,5'b10001,5'b10001,5'b01111,5'b00001,5'b01110};
+                "h": glyph8 = {5'b10000,5'b10000,5'b10110,5'b11001,5'b10001,5'b10001,5'b10001,5'b00000};
+                "i": glyph8 = {5'b00100,5'b00000,5'b01100,5'b00100,5'b00100,5'b00100,5'b01110,5'b00000};
+                "j": glyph8 = {5'b00010,5'b00000,5'b00110,5'b00010,5'b00010,5'b00010,5'b10010,5'b01100};
+                "k": glyph8 = {5'b10000,5'b10000,5'b10010,5'b10100,5'b11000,5'b10100,5'b10010,5'b00000};
+                "l": glyph8 = {5'b01100,5'b00100,5'b00100,5'b00100,5'b00100,5'b00100,5'b01110,5'b00000};
+                "m": glyph8 = {5'b00000,5'b00000,5'b11010,5'b10101,5'b10101,5'b10001,5'b10001,5'b00000};
+                "n": glyph8 = {5'b00000,5'b00000,5'b10110,5'b11001,5'b10001,5'b10001,5'b10001,5'b00000};
+                "o": glyph8 = {5'b00000,5'b00000,5'b01110,5'b10001,5'b10001,5'b10001,5'b01110,5'b00000};
+                "p": glyph8 = {5'b00000,5'b00000,5'b11110,5'b10001,5'b10001,5'b11110,5'b10000,5'b10000};
+                "q": glyph8 = {5'b00000,5'b00000,5'b01101,5'b10011,5'b10001,5'b01111,5'b00001,5'b00001};
+                "r": glyph8 = {5'b00000,5'b00000,5'b10110,5'b11001,5'b10000,5'b10000,5'b10000,5'b00000};
+                "s": glyph8 = {5'b00000,5'b00000,5'b01110,5'b10000,5'b01110,5'b00001,5'b11110,5'b00000};
+                "t": glyph8 = {5'b01000,5'b01000,5'b11100,5'b01000,5'b01000,5'b01001,5'b00110,5'b00000};
+                "u": glyph8 = {5'b00000,5'b00000,5'b10001,5'b10001,5'b10001,5'b10011,5'b01101,5'b00000};
+                "v": glyph8 = {5'b00000,5'b00000,5'b10001,5'b10001,5'b10001,5'b01010,5'b00100,5'b00000};
+                "w": glyph8 = {5'b00000,5'b00000,5'b10001,5'b10001,5'b10101,5'b10101,5'b01010,5'b00000};
+                "x": glyph8 = {5'b00000,5'b00000,5'b10001,5'b01010,5'b00100,5'b01010,5'b10001,5'b00000};
+                "y": glyph8 = {5'b00000,5'b00000,5'b10001,5'b10001,5'b10001,5'b01111,5'b00001,5'b01110};
+                "z": glyph8 = {5'b00000,5'b00000,5'b11111,5'b00010,5'b00100,5'b01000,5'b11111,5'b00000};
+                default: glyph8 = {glyph(character), 5'b00000};
+            endcase
+        end
+    endfunction
+
     wire [10:0] dx = x - LEFT;
     wire [9:0]  dy = y - TOP;
     wire        area = enable && (x >= LEFT) && (x < LEFT + 11'd512) &&
@@ -95,8 +133,8 @@ module lynx_text_line #(
         rgb_d <= rgb_in;
     end
 
-    wire [34:0] bits = glyph(character_d);
-    wire pixel = (gx_d < 3'd5) && (gy_d < 3'd7) && bits[34 - (gy_d * 5 + gx_d)];
+    wire [39:0] bits = glyph8(character_d);
+    wire pixel = (gx_d < 3'd5) && bits[39 - (gy_d * 5 + gx_d)];
 
     always @(posedge clk)
         rgb_out <= !area_d ? rgb_d : pixel ? 24'h60ff60 : 24'h002000;

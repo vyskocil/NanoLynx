@@ -366,7 +366,7 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
 
   | Ressource | Utilisation |
   |---|---:|
-  | Logique | 15 119 / 20 736 (73 %) |
+  | Logique | 14 982 / 20 736 (73 %) |
   | Registres | 6 248 / 15 915 (40 %) |
   | BSRAM | 43 / 46 (93 %) |
   | rPLL | 2 / 2 |
@@ -409,10 +409,11 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
   (compilation du 14 décembre, 15 h 58) : aucun chemin en échec, mais de peu ;
   48,22 MHz pour le domaine à 48 MHz, 74,28 MHz pour le domaine HDMI (pire marge +0,006 ns, dans la
   ligne cassette). Seule une constante a changé : l'écart vient du placement, qui varie d'une
-  compilation à l'autre. Sans la ligne de diagnostic (compilation du 17 décembre, 23 h 06, chiffres
-  du tableau) : 1 143 cellules de logique et 296 registres de moins, aucun chemin en échec ;
+  compilation à l'autre. Sans la ligne de diagnostic (compilation du 17 décembre, 23 h 06) : 1 143 cellules de logique et 296 registres de moins, aucun chemin en échec ;
   80,79 MHz pour le domaine HDMI (pire marge +1,09 ns), 48,22 MHz pour le domaine à 48 MHz (pire
-  marge +0,10 ns, sur un chemin du Z80 à trois cycles).
+  marge +0,10 ns, sur un chemin du Z80 à trois cycles). Avec les minuscules de la ligne cassette
+  (compilation du 17 décembre, 23 h 43, chiffres du tableau) : aucun chemin en échec ; 76,77 MHz pour
+  le domaine HDMI (pire marge +0,44 ns, dans `lynx_video_hdmi`), 48,96 MHz pour le domaine à 48 MHz.
 
 | Fichier | Origine |
 |---|---|
@@ -857,7 +858,7 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
 
   | Resource | Use |
   |---|---:|
-  | Logic | 15,119 / 20,736 (73 %) |
+  | Logic | 14,982 / 20,736 (73 %) |
   | Registers | 6,248 / 15,915 (40 %) |
   | BSRAM | 43 / 46 (93 %) |
   | rPLL | 2 / 2 |
@@ -896,9 +897,11 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
   +0.52 ns). After moving the scanline window to lines 5 to 244 (build of 14 December, 15:58): no failing path, but only just; 48.22 MHz for the 48 MHz domain, 74.28 MHz for the
   HDMI domain (worst slack +0.006 ns, in the tape line). Only a constant changed: the gap comes from
   placement, which varies from one build to the next. Without the debug line (build of 17 December,
-  23:06, figures in the table): 1,143 logic cells and 296 registers fewer, no failing path;
+  23:06): 1,143 logic cells and 296 registers fewer, no failing path;
   80.79 MHz for the HDMI domain (worst slack +1.09 ns), 48.22 MHz for the 48 MHz domain (worst
-  slack +0.10 ns, on a three-cycle Z80 path).
+  slack +0.10 ns, on a three-cycle Z80 path). With the tape line's small letters (build of
+  17 December, 23:43, figures in the table): no failing path; 76.77 MHz for the HDMI domain (worst
+  slack +0.44 ns, in `lynx_video_hdmi`), 48.96 MHz for the 48 MHz domain.
 
 | File | Origin |
 |---|---|

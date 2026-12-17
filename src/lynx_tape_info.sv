@@ -55,11 +55,6 @@ module lynx_tape_info #(
 
     wire at_end = p >= size;
 
-    function automatic [7:0] upper;
-        input [7:0] c;
-        upper = ((c >= "a") && (c <= "z")) ? c - 8'd32 : c;
-    endfunction
-
     always @(posedge clk) begin
         if (reset) begin
             st <= S_IDLE;
@@ -139,7 +134,7 @@ module lynx_tape_info #(
                         if (rd_data == 8'h22)
                             st <= S_TYPE;
                         else if (work_len < 5'd16) begin        // longer names: the first 16
-                            work_name[127 - work_len * 8 -: 8] <= upper(rd_data);
+                            work_name[127 - work_len * 8 -: 8] <= rd_data;   // as on the tape: LOAD matches case
                             work_len <= work_len + 5'd1;
                         end
                     S_TYPE:

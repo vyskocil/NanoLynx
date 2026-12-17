@@ -1,6 +1,6 @@
 // Tape information line, end to end on the board's modules:
 // fake microSD -> lynx_tape_sd -> lynx_tape_port -> lynx_tap + lynx_tape_info.
-// A synthetic .TAP: "HELLO" (M), "SECOND" (B), then an A (data) file.
+// A synthetic .TAP: "HELLO" (M), "Second" (B), then an A (data) file.
 `timescale 1ns/1ps
 module tb_tape_info;
     reg clk = 0;
@@ -17,7 +17,7 @@ module tb_tape_info;
         put(8'hA5); put(8'h22); put_str("HELLO", 5); put(8'h22);
         put("M"); put(8'd4); put(8'd0); for (i = 0; i < 4 + 7; i = i + 1) put(8'h11);
         for (i = 0; i < 6; i = i + 1) put(8'h00);
-        // "Second" B: 'B' len16 data[len] + 3 bytes (lower case shown upper case)
+        // "Second" B: 'B' len16 data[len] + 3 bytes (shown with its small letters)
         put(8'h22); put_str("Second", 6); put(8'h22);
         put("B"); put(8'd3); put(8'd0); for (i = 0; i < 3 + 3; i = i + 1) put(8'h22);
         for (i = 0; i < 4; i = i + 1) put(8'h00);
@@ -100,7 +100,7 @@ module tb_tape_info;
         repeat (2000) @(posedge clk);
         motor = 0;
         repeat (20000) @(posedge clk);
-        expect_text("TYPE LOAD \"SECOND\"", "second file, stopped");
+        expect_text("TYPE LOAD \"Second\"", "second file, stopped");
         motor = 1;
         wait (tap_eot);
         motor = 0;
