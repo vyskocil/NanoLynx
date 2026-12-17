@@ -570,16 +570,11 @@ module tb_lynx_boot;
     integer overlay_arg;
     initial if (!$value$plusargs("overlay=%d", overlay_arg)) overlay_arg = 1;
     assign trgb = overlay_arg ? trgb_full : hrgb;
-    wire [23:0] drgb_full;
-    assign drgb = overlay_arg ? drgb_full : hrgb;
+    assign drgb = trgb;
     lynx_text_line hdmi_text (
         .clk(clk_hdmi), .enable(1'b1), .x(hx), .y(hy),
         .text({"TYPE MLOAD ", 8'h22, "GAME 1.0", 8'h22, " (A-Z)%:+-/!", {3{8'h20}}}),
         .rgb_in(hrgb), .rgb_out(trgb_full)
-    );
-    lynx_debug_line hdmi_debug (
-        .clk(clk_hdmi), .enable(1'b1), .x(hx), .y(hy), .pc(lynx.dbg_pc), .flags(8'b01100101),
-        .frames(8'h3c), .events(32'h01020304), .trace(lynx.dbg_trace), .rgb_in(trgb), .rgb_out(drgb_full)
     );
     reg [23:0] hframe [0:1279][0:719];   // 8 bits a colour: smoothing and scanlines
     reg [0:0] bframe [0:1279][0:719];

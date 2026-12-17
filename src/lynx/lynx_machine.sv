@@ -89,13 +89,7 @@ module lynx_machine
 	input  wire [13:0] vid_a3,         // vram3: 48K { 0 alt green / 1 green, address }, 128K blue
 	output wire [ 7:0] vid_q3,
 	input  wire [14:0] vid_a4,         // vram4: 128K { 0 green / 1 alt green, address }
-	output wire [ 7:0] vid_q4,
-
-	// debug line (OSD > Display > Debug)
-	output reg  [15:0] dbg_pc,         // address of the last opcode fetch
-	output wire        dbg_irq,
-	output wire        dbg_de,         // 6845 display enable
-	output reg  [95:0] dbg_trace       // first 4 opcode fetches after reset: { address, byte } x 4
+	output wire [ 7:0] vid_q4
 );
 
 //--- model ---------------------------------------------------------------------------------------
@@ -175,7 +169,6 @@ module lynx_machine
 		.q      (q              )
 	);
 
-	assign dbg_irq = !irq_n;
 
 //--- 6845 (shared) -------------------------------------------------------------------------------
 
@@ -208,12 +201,13 @@ module lynx_machine
 
 	assign vid_de = de;
 	assign vid_ra = crtcRa;
-	assign dbg_de = de;
 
-//--- debug: opcode fetches -----------------------------------------------------------------------
+//--- simulation: opcode fetches ------------------------------------------------------------------
+// The first four opcode fetches after reset, { address, byte } x 4, printed by the boot bench
+// (sim/tb_lynx_boot.sv). Nothing reads them in the FPGA: synthesis removes them.
 
 	wire m1fetch = !m1 && !rd;
-	always @(posedge clock) if(m1fetch) dbg_pc <= a;
+	reg [95:0] dbg_trace;
 
 	// address at the start of each of the first four opcode fetches, byte read at their end
 	reg       m1fetch_d = 1'b0;

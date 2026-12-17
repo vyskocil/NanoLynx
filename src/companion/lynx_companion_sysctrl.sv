@@ -31,7 +31,6 @@ module lynx_companion_sysctrl (
     output reg  [1:0] video_scan,     // L  Scanlines Off / Light / Medium / Strong
     output reg        azerty,         // K  USB keyboard QWERTY / AZERTY
     output reg        swap_joy,       // J  Swap joysticks
-    output reg        debug_line,     // D  Debug line Off / On
     output reg        tape_info,      // I  Tape info line Off / On (default On)
     output reg        status_seen,
     output reg        config_seen
@@ -73,7 +72,6 @@ module lynx_companion_sysctrl (
             video_scan <= 2'd0;
             azerty <= 1'b0;
             swap_joy <= 1'b0;
-            debug_line <= 1'b0;
             tape_info <= 1'b1;
             status_seen <= 1'b0;
             config_seen <= 1'b0;
@@ -122,7 +120,6 @@ module lynx_companion_sysctrl (
                                     "L": video_scan <= data_in[1:0];
                                     "K": azerty <= data_in[0];
                                     "J": swap_joy <= data_in[0];
-                                    "D": debug_line <= data_in[0];
                                     "I": tape_info <= data_in[0];
                                     default: ;
                                 endcase

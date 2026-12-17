@@ -116,7 +116,7 @@ En plus du HDMI, NanoLynx sort l'image du Lynx telle que le Lynx la donnait à u
 312 ou 314 lignes, 50 Hz, 8 couleurs (1 bit par couleur), avec le son. Il n'y a aucune conversion :
 `lynx_scart` suit les synchros du 6845 et affiche chaque ligne une ligne plus tard, lue dans la mémoire
 vidéo par `lynx_video_hdmi` pendant le temps libre de la ligne HDMI. Le menu F12 s'affiche en blanc sur
-bleu dans un cadre cyan ; l'écran de démarrage, la ligne cassette et la ligne de mise au point restent
+bleu dans un cadre cyan ; l'écran de démarrage et la ligne cassette restent
 propres au HDMI. Les deux sorties marchent en même temps.
 
 Le circuit tient en quelques résistances, sur les broches 8 à 12 du connecteur de gauche (en partant
@@ -175,7 +175,6 @@ broche 29 ──[ 2,2 kΩ ]──┬──[ 10 µF + ]──┬─►  2  son dr
 | Display › Smoothing | Off (défaut) / On : lissage horizontal ; un pixel HDMI à cheval sur deux pixels du Lynx prend un peu des deux, et tous les traits ont la même épaisseur (sans effet en Wide, dont l'échelle est entière) |
 | Display › Scanlines | Off (défaut) / Light / Medium / Strong : lignes sombres d'un écran cathodique. Chaque ligne du Lynx occupe alors exactement 3 lignes HDMI (lignes 5 à 244 sur 720 : exactement les 24 rangées de texte de 10 lignes de la ROM ; un programme qui dessine sur les lignes 0 à 4 ou 245 à 255 les perd), Original passe à 944 x 720 |
 | Display › Tape info | On (défaut) / Off : nom du fichier suivant sur la cassette et commande à taper ; la ligne s'efface 10 s après son dernier changement et revient pendant la lecture |
-| Display › Debug | ligne de diagnostic en bas de l'écran (voir « Mise au point sur carte ») |
 | Input › USB keyboard | QWERTY (touches à la place du Lynx) / AZERTY (caractères inscrits) |
 | Input › Swap joysticks | Off (défaut) / On : échange les deux joysticks du Lynx. Avec un seul joystick USB, il faut parfois l'activer pour que le jeu le voie : c'est le cas de Pengo |
 | Audio › Tape audio | entendre la bande pendant le chargement |
@@ -362,14 +361,13 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
   départ que le 6845 a prise pour cette image : un programme qui écrit l'écran au rythme du Lynx ne
   déchire plus l'image. Seul le palier avant des lignes varie (synchro 449 périodes après l'image,
   palier arrière de 218 à 223 périodes au lieu de 220 ; 128K : synchro 437 périodes après l'image).
-  *50 Hz std* donne le 720p 50 Hz standard (1980 périodes). Le bit 5 de `FL` dans la ligne de
-  diagnostic indique l'accrochage.
+  *50 Hz std* donne le 720p 50 Hz standard (1980 périodes).
 - **Ressources** (Gowin EDA 1.9.12.04, GW2AR-LV18QN88C8/I7) :
 
   | Ressource | Utilisation |
   |---|---:|
-  | Logique | 16 262 / 20 736 (79 %) |
-  | Registres | 6 544 / 15 915 (42 %) |
+  | Logique | 15 119 / 20 736 (73 %) |
+  | Registres | 6 248 / 15 915 (40 %) |
   | BSRAM | 43 / 46 (93 %) |
   | rPLL | 2 / 2 |
 
@@ -408,10 +406,13 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
   de trois, le premier travaillant un pixel à l'avance (image identique en simulation). Compilation
   suivante : aucun chemin en échec, 51,43 MHz pour le domaine à 48 MHz, 77,21 MHz pour le domaine
   HDMI (pire marge +0,52 ns). Après le recalage de la fenêtre des scanlines sur les lignes 5 à 244
-  (compilation du 14 décembre, 15 h 58, chiffres du tableau) : aucun chemin en échec, mais de peu ;
+  (compilation du 14 décembre, 15 h 58) : aucun chemin en échec, mais de peu ;
   48,22 MHz pour le domaine à 48 MHz, 74,28 MHz pour le domaine HDMI (pire marge +0,006 ns, dans la
   ligne cassette). Seule une constante a changé : l'écart vient du placement, qui varie d'une
-  compilation à l'autre.
+  compilation à l'autre. Sans la ligne de diagnostic (compilation du 17 décembre, 23 h 06, chiffres
+  du tableau) : 1 143 cellules de logique et 296 registres de moins, aucun chemin en échec ;
+  80,79 MHz pour le domaine HDMI (pire marge +1,09 ns), 48,22 MHz pour le domaine à 48 MHz (pire
+  marge +0,10 ns, sur un chemin du Z80 à trois cycles).
 
 | Fichier | Origine |
 |---|---|
@@ -421,24 +422,6 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
 | `src/hdmi/`, `src/sdram/sdram.v`, `src/gowin_*`, `src/companion/vendor/`, `src/ws2812_status.sv`, `src/NanoLynx.cst` | NanoQL (MiSTeryNano, hdl-util/hdmi ; `hdmi.sv` : longueur de ligne variable, `tmds_channel.sv` : deux étages) |
 | `src/companion/lynx_companion_sysctrl.sv`, `lynx_companion_osd.sv`, `src/lynx_boot_status.sv`, `src/lynx_rom_loader.sv`, `src/lynx_sd_arbiter.sv`, `src/lynx_hdmi.sv` | adaptés de NanoQL |
 | `src/lynx_sdram.sv`, `src/lynx_tape_sd.sv`, `src/lynx_video_hdmi.sv`, `src/companion/lynx_companion_hid.sv`, `src/nanolynx_top.sv` | nouveaux |
-
-### Mise au point sur carte
-
-*Display › Debug : On* affiche en bas de l'image, environ 8 fois par seconde :
-
-    M1 aaaa dd aaaa dd aaaa dd aaaa dd
-    PC xxxx  FL bbbbbbbb  VS xx  EV ssmmrrkk
-
-- `PC` : adresse de la dernière instruction lue par le Z80 (si elle ne bouge plus, le CPU est bloqué) ;
-- `FL` (de gauche à droite) : ESC enfoncé, 6845 actif (DE vu), HDMI accroché au Lynx (en 50 Hz lock),
-  WAIT_n bloqué, pause, /INT actif, modèle (2 bits) ;
-- `VS` : nombre de synchros verticales du 6845 (doit défiler à 50 par seconde) ;
-- `M1` : les 4 premières lectures d'instruction après le reset du Lynx (adresse, octet) ; une ROM 48K/96K
-  donne `0000 F3 0001 3E 0003 D3 0005 C3` ;
-- `EV` : compteurs remis à zéro seulement par la configuration du FPGA : resets internes (PLL, 1 au
-  démarrage), montages de la ROM par le BL616, resets du menu, resets F9/F10.
-
-Un Lynx 48K qui fonctionne affiche par exemple `FL 01100000` et un `VS` qui défile.
 
 ### Simulation
 
@@ -630,8 +613,8 @@ BL616 firmware of NanoQL v0.3.10 or later (installed with NanoQL Assistant); fil
 Besides HDMI, NanoLynx outputs the Lynx picture as the Lynx gave it to a TV: 15.6 kHz, 312 or 314
 lines, 50 Hz, 8 colours (1 bit a colour), with the sound. There is no conversion: `lynx_scart` follows
 the 6845's syncs and shows each line one line later, read from the video RAM by `lynx_video_hdmi` in
-the free time of the HDMI line. The F12 menu shows white on blue in a cyan frame; the start screen, the
-tape line and the debug line stay HDMI only. Both outputs work at the same time.
+the free time of the HDMI line. The F12 menu shows white on blue in a cyan frame; the start screen and
+the tape line stay HDMI only. Both outputs work at the same time.
 
 The circuit is a few resistors, on pins 8 to 12 of the left header (counting from the top, USB-C
 end; they also go to the 40-pin LCD connector, to be left empty). The underside of the board shows
@@ -688,7 +671,6 @@ pin 29 ──[ 2.2 kΩ ]──┬──[ 10 µF + ]──┬──►  2  sound 
 | Display › Smoothing | Off (default) / On: horizontal smoothing; an HDMI pixel straddling two Lynx pixels takes some of both, and all strokes get the same width (no effect in Wide, whose scale is whole) |
 | Display › Scanlines | Off (default) / Light / Medium / Strong: the dark lines of a CRT. Each Lynx line then takes exactly 3 HDMI lines (lines 5 to 244 out of 720: exactly the ROM's 24 text rows of 10 lines; a program drawing on lines 0 to 4 or 245 to 255 loses them), Original becomes 944 x 720 |
 | Display › Tape info | On (default) / Off: name of the next file on the tape and the command to type; the line clears 10 s after its last change and comes back during loading |
-| Display › Debug | diagnostic line at the bottom of the screen (see "Debugging on the board") |
 | Input › USB keyboard | QWERTY (keys in the Lynx's places) / AZERTY (printed characters) |
 | Input › Swap joysticks | Off (default) / On: swaps the Lynx's two joysticks. With a single USB joystick, it sometimes has to be on for the game to see it: Pengo needs it |
 | Audio › Tape audio | hear the tape while loading |
@@ -870,14 +852,13 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
   2 lines after the Lynx's, with the start address the 6845 took for that frame: a program that
   writes the screen in step with the Lynx no longer tears the picture. Only the lines' front porch
   varies (sync 449 periods after the picture, back porch 218 to 223 periods instead of 220; 128K: sync
-  437 periods after the picture). *50 Hz std* gives the standard 720p 50 Hz (1980 periods). Bit 5
-  of `FL` in the debug line shows the lock.
+  437 periods after the picture). *50 Hz std* gives the standard 720p 50 Hz (1980 periods).
 - **Resources** (Gowin EDA 1.9.12.04, GW2AR-LV18QN88C8/I7):
 
   | Resource | Use |
   |---|---:|
-  | Logic | 16,262 / 20,736 (79 %) |
-  | Registers | 6,544 / 15,915 (42 %) |
+  | Logic | 15,119 / 20,736 (73 %) |
+  | Registers | 6,248 / 15,915 (40 %) |
   | BSRAM | 43 / 46 (93 %) |
   | rPLL | 2 / 2 |
 
@@ -912,10 +893,12 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
   computation to the levels; the geometry is now registered and the computation takes four stages
   instead of three, the first working one pixel ahead (same picture in simulation). Next build: no
   failing path, 51.43 MHz for the 48 MHz domain, 77.21 MHz for the HDMI domain (worst slack
-  +0.52 ns). After moving the scanline window to lines 5 to 244 (build of 14 December, 15:58, figures
-  in the table): no failing path, but only just; 48.22 MHz for the 48 MHz domain, 74.28 MHz for the
+  +0.52 ns). After moving the scanline window to lines 5 to 244 (build of 14 December, 15:58): no failing path, but only just; 48.22 MHz for the 48 MHz domain, 74.28 MHz for the
   HDMI domain (worst slack +0.006 ns, in the tape line). Only a constant changed: the gap comes from
-  placement, which varies from one build to the next.
+  placement, which varies from one build to the next. Without the debug line (build of 17 December,
+  23:06, figures in the table): 1,143 logic cells and 296 registers fewer, no failing path;
+  80.79 MHz for the HDMI domain (worst slack +1.09 ns), 48.22 MHz for the 48 MHz domain (worst
+  slack +0.10 ns, on a three-cycle Z80 path).
 
 | File | Origin |
 |---|---|
@@ -925,24 +908,6 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
 | `src/hdmi/`, `src/sdram/sdram.v`, `src/gowin_*`, `src/companion/vendor/`, `src/ws2812_status.sv`, `src/NanoLynx.cst` | NanoQL (MiSTeryNano, hdl-util/hdmi; `hdmi.sv`: variable line length, `tmds_channel.sv`: two stages) |
 | `src/companion/lynx_companion_sysctrl.sv`, `lynx_companion_osd.sv`, `src/lynx_boot_status.sv`, `src/lynx_rom_loader.sv`, `src/lynx_sd_arbiter.sv`, `src/lynx_hdmi.sv` | adapted from NanoQL |
 | `src/lynx_sdram.sv`, `src/lynx_tape_sd.sv`, `src/lynx_video_hdmi.sv`, `src/companion/lynx_companion_hid.sv`, `src/nanolynx_top.sv` | new |
-
-### Debugging on the board
-
-*Display › Debug: On* shows at the bottom of the picture, about 8 times a second:
-
-    M1 aaaa dd aaaa dd aaaa dd aaaa dd
-    PC xxxx  FL bbbbbbbb  VS xx  EV ssmmrrkk
-
-- `PC`: address of the last instruction fetched by the Z80 (if it no longer moves, the CPU is stuck);
-- `FL` (left to right): ESC pressed, 6845 active (DE seen), HDMI locked to the Lynx (in 50 Hz lock),
-  WAIT_n stuck, pause, /INT active, model (2 bits);
-- `VS`: number of 6845 vertical syncs (must run at 50 a second);
-- `M1`: the first 4 instruction fetches after the Lynx's reset (address, byte); a 48K/96K ROM gives
-  `0000 F3 0001 3E 0003 D3 0005 C3`;
-- `EV`: counters cleared only by the FPGA configuration: internal resets (PLL, 1 at start-up), ROM
-  mounts by the BL616, menu resets, F9/F10 resets.
-
-A working Lynx 48K shows for example `FL 01100000` and a running `VS`.
 
 ### Simulation
 

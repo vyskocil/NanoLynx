@@ -145,7 +145,7 @@ module nanolynx_top (
     wire [1:0] cfg_system_reset;
     wire       cfg_paused, cfg_cas_off, cfg_tape_normal, cfg_tape_audio, cfg_tape_rewind;
     wire [1:0] cfg_video_mode, cfg_video_scan;
-    wire       cfg_video_wide, cfg_video_smooth, cfg_azerty, cfg_swap_joy, cfg_debug, cfg_tape_info;
+    wire       cfg_video_wide, cfg_video_smooth, cfg_azerty, cfg_swap_joy, cfg_tape_info;
     wire [1:0] cfg_model;
     wire       companion_status_seen, companion_config_seen;
 
@@ -173,7 +173,6 @@ module nanolynx_top (
         .video_scan(cfg_video_scan),
         .azerty(cfg_azerty),
         .swap_joy(cfg_swap_joy),
-        .debug_line(cfg_debug),
         .tape_info(cfg_tape_info),
         .status_seen(companion_status_seen),
         .config_seen(companion_config_seen)
@@ -570,9 +569,6 @@ module nanolynx_top (
     wire [1:0]  vid_off;
     wire [7:0]  vid_q2, vid_q3, vid_q4;
     wire [5:0] sound;
-    wire [15:0] dbg_pc;
-    wire        dbg_irq, dbg_de;
-    wire [95:0] dbg_trace;
 
     lynx_machine lynx (
         .clock       (clk_sys),
@@ -629,56 +625,8 @@ module nanolynx_top (
         .vid_q3      (vid_q3),
         .vid_a4      (vid_a4),
         .vid_q4      (vid_q4),
-        .vid_m128    (vid_m128),
-        .dbg_pc      (dbg_pc),
-        .dbg_irq     (dbg_irq),
-        .dbg_de      (dbg_de),
-        .dbg_trace   (dbg_trace)
+        .vid_m128    (vid_m128)
     );
-
-    //=== debug line (OSD > Display > Debug) =====================================================
-    // Values gathered over windows of 2^22 clocks (87 ms) and held for display.
-
-    // event counters: no reset, only the FPGA configuration clears them
-    reg [7:0]  ev_sys_reset = 8'd0, ev_rom_mount = 8'd0, ev_menu_reset = 8'd0, ev_key_reset = 8'd0;
-    reg        ev_sys_reset_d = 1'b1, ev_menu_reset_d = 1'b0, ev_key_reset_d = 1'b0;
-    always @(posedge clk_sys) begin
-        ev_sys_reset_d  <= sys_reset;
-        ev_menu_reset_d <= cfg_system_reset != 2'd0;
-        ev_key_reset_d  <= kbd_reset;
-        if (!sys_reset && ev_sys_reset_d)            ev_sys_reset  <= ev_sys_reset + 8'd1;
-        if (mounted_stable[0])                      ev_rom_mount  <= ev_rom_mount + 8'd1;
-        if ((cfg_system_reset != 2'd0) && !ev_menu_reset_d) ev_menu_reset <= ev_menu_reset + 8'd1;
-        if (kbd_reset && !ev_key_reset_d)           ev_key_reset  <= ev_key_reset + 8'd1;
-    end
-
-    reg [21:0] dbg_window = 22'd0;
-    reg [12:0] dbg_wait_run = 13'd0;
-    reg        dbg_de_seen = 1'b0, dbg_wait_stuck = 1'b0, dbg_vs_d = 1'b0;
-    reg [1:0]  dbg_locked_s = 2'b00;
-    reg [7:0]  dbg_frames = 8'd0;
-    reg [15:0] dbg_pc_shown = 16'd0;
-    reg [7:0]  dbg_flags = 8'd0;
-    always @(posedge clk_sys) begin
-        dbg_window <= dbg_window + 22'd1;
-        dbg_vs_d <= lynx_vs;
-        if (lynx_vs && !dbg_vs_d)
-            dbg_frames <= dbg_frames + 8'd1;
-        if (mem_wait_n)
-            dbg_wait_run <= 13'd0;
-        else if (!dbg_wait_run[12])
-            dbg_wait_run <= dbg_wait_run + 13'd1;
-        if (dbg_de) dbg_de_seen <= 1'b1;
-        dbg_locked_s <= {dbg_locked_s[0], hdmi_locked};
-        if (dbg_wait_run[12]) dbg_wait_stuck <= 1'b1;
-        if (&dbg_window) begin
-            dbg_pc_shown <= dbg_pc;
-            dbg_flags <= {kbd_esc, dbg_de_seen, dbg_locked_s[1], dbg_wait_stuck,
-                          cfg_paused, dbg_irq, model};
-            dbg_de_seen <= 1'b0;
-            dbg_wait_stuck <= 1'b0;
-        end
-    end
 
     //=== start-up status ========================================================================
 
@@ -730,7 +678,7 @@ module nanolynx_top (
 
     reg [1:0] mode_s1 = 2'd0, mode_s2 = 2'd0, video_mode = 2'd0;
     reg [1:0] scan_s1 = 2'd0, scan_s2 = 2'd0, video_scan = 2'd0;
-    reg [2:0] wide_sync = 3'd0, smooth_sync = 3'd0, boot_sync = 3'b111, debug_sync = 3'd0, tinfo_sync = 3'd0;
+    reg [2:0] wide_sync = 3'd0, smooth_sync = 3'd0, boot_sync = 3'b111, tinfo_sync = 3'd0;
     always @(posedge clk_hdmi) begin
         mode_s1 <= cfg_video_mode;          // a 2-bit choice: take it once two samples agree
         mode_s2 <= mode_s1;
@@ -741,7 +689,6 @@ module nanolynx_top (
         smooth_sync <= {smooth_sync[1:0], cfg_video_smooth};
         wide_sync <= {wide_sync[1:0], cfg_video_wide};
         boot_sync <= {boot_sync[1:0], boot_screen};
-        debug_sync <= {debug_sync[1:0], cfg_debug};
         tinfo_sync <= {tinfo_sync[1:0], cfg_tape_info && tape_text_visible && !boot_screen};
     end
 
@@ -749,7 +696,7 @@ module nanolynx_top (
     wire [9:0]  hdmi_y;
     wire [10:0] hdmi_line_width;
     wire        hdmi_locked, hdmi_m128;
-    wire [23:0] lynx_rgb, boot_rgb, text_rgb, debug_rgb, osd_rgb;
+    wire [23:0] lynx_rgb, boot_rgb, text_rgb, osd_rgb;
 
     // SCART line requests and reads, between lynx_scart and lynx_video_hdmi (clk_sys)
     wire        crt_t, crt_m128, crt_bank, osd_shown;
@@ -846,20 +793,6 @@ module nanolynx_top (
         .rgb_out(text_rgb)
     );
 
-    lynx_debug_line debug_line (
-        .clk(clk_hdmi),
-        .enable(debug_sync[2]),
-        .x(hdmi_x),
-        .y(hdmi_y),
-        .pc(dbg_pc_shown),
-        .flags(dbg_flags),
-        .frames(dbg_frames),
-        .events({ev_sys_reset, ev_rom_mount, ev_menu_reset, ev_key_reset}),
-        .trace(dbg_trace),
-        .rgb_in(text_rgb),
-        .rgb_out(debug_rgb)
-    );
-
     lynx_companion_osd companion_osd (
         .clk_bus(clk_sys),
         .clk_pixel(clk_hdmi),
@@ -869,7 +802,7 @@ module nanolynx_top (
         .data_in(mcu_data),
         .x(hdmi_x),
         .y(hdmi_y),
-        .rgb_in(debug_rgb),
+        .rgb_in(text_rgb),
         .rgb_out(osd_rgb),
         .shown(osd_shown),
         .crt_addr(osd_crt_addr),
