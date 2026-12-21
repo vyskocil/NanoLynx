@@ -270,7 +270,14 @@ python3 tools/nanolynx_assistant.pyw
   AZERTY ou QWERTY) le caractère qu'elle donne. Les lettres sont celles du Lynx (majuscule sans Shift,
   ou minuscule sans Shift si l'on décoche l'option), la rangée du haut donne ses chiffres sans Shift (option), et les autres signes arrivent tels
   qu'inscrits. Comme pour le clavier USB, un caractère absent du Lynx donne l'autre caractère de sa
-  touche (`é`/`2` donne toujours `2`). Le réglage *USB keyboard* du menu ne compte pas ici. F6 rend
+  touche (`é`/`2` donne toujours `2`). Pour les jeux qui se servent de la place des touches, l'option
+  *Touches par position, sans traduction* ne demande plus rien à la disposition de l'ordinateur :
+  chaque touche appuie sur la touche du Lynx qui est au même endroit sur un clavier QWERTY (la touche
+  `A` d'un clavier AZERTY donne le `Q` du Lynx, la touche `é`/`2` son `2`), et Shift et Ctrl passent
+  tels quels, comme des touches du Lynx ; les deux autres options sont alors grisées. La rangée du
+  haut et les signes y passent encore par le décodage des caractères de NanoLynx : tant qu'une de ces
+  touches est enfoncée, les autres attendent qu'elle soit relâchée, et Shift+`]` ne donne rien. Les
+  lettres, l'espace, les flèches, Return et Shift n'ont pas cette limite. Le réglage *USB keyboard* du menu ne compte pas ici. F6 rend
   le clavier à l'ordinateur, F12 ouvre le menu, F10 réinitialise le Lynx. Sur Mac, il faut autoriser
   Terminal ou Python dans *Confidentialité et sécurité › Surveillance de l'entrée* et *Accessibilité*.
   Quand le BL616 écrit sur une microSD lente (un réglage du menu enregistré, par exemple), il peut ne
@@ -287,7 +294,7 @@ python3 tools/nanolynx_assistant.pyw
 
 En ligne de commande, `tools/nanolynx_link.py` fait la même chose (`keyboard`, `keymap`, `lynx-put`,
 `sd-put --card-folder`, `sd-list`, `fpga`, `fpga-flash`) ; `python3 tools/nanolynx_link.py keymap` affiche ce que donne
-chaque touche. `tools/test_nanolynx_keyboard.py` vérifie la traduction sans carte.
+chaque touche, et `--positional` (avec `keyboard` ou `keymap`) choisit les touches par position. `tools/test_nanolynx_keyboard.py` vérifie la traduction sans carte.
 
 Le clavier distant de NanoQL Assistant marche aussi, mais il envoie des caractères préparés pour le QL :
 NanoLynx les retrouve (signes `!"#$%&'()*+,-./:;<=>?@[]^_`), mais la rangée du haut y garde les
@@ -777,7 +784,13 @@ python3 tools/nanolynx_assistant.pyw
   without Shift if the option is unticked), the number row
   gives its digits without Shift (an option), and the other signs arrive as printed. As for the USB
   keyboard, a character the Lynx lacks gives the other character of its key (`é`/`2` always gives
-  `2`). The menu's *USB keyboard* setting does not count here. F6 gives the keyboard back to the
+  `2`). For games that use where the keys are, the option *Keys by position, no translation* no
+  longer asks the computer's layout anything: each key presses the Lynx key at the same place on a
+  QWERTY keyboard (the `A` key of an AZERTY keyboard gives the Lynx's `Q`, the `é`/`2` key its `2`),
+  and Shift and Ctrl pass as they are, as Lynx keys; the two other options are then greyed out. The
+  number row and the signs still go through NanoLynx's character decoding there: while one of those
+  keys is held, the others wait until it is released, and Shift+`]` gives nothing. Letters, space,
+  the arrows, Return and Shift do not have this limit. The menu's *USB keyboard* setting does not count here. F6 gives the keyboard back to the
   computer, F12 opens the menu, F10 resets the Lynx. On a Mac, Terminal or Python must be allowed in
   *Privacy & Security › Input Monitoring* and *Accessibility*. When the BL616 writes to a slow
   microSD (a menu setting being saved, for example), it may stop answering for a few seconds: the
@@ -792,7 +805,8 @@ python3 tools/nanolynx_assistant.pyw
 - **FPGA**: load a `.fs` bitstream until power off, or write it to the Flash.
 
 On the command line, `tools/nanolynx_link.py` does the same (`keyboard`, `keymap`, `lynx-put`,
-`sd-put --card-folder`, `sd-list`, `fpga`, `fpga-flash`); `python3 tools/nanolynx_link.py keymap` shows what each key gives.
+`sd-put --card-folder`, `sd-list`, `fpga`, `fpga-flash`); `python3 tools/nanolynx_link.py keymap` shows what each key gives,
+and `--positional` (with `keyboard` or `keymap`) chooses keys by position.
 `tools/test_nanolynx_keyboard.py` checks the translation without a board.
 
 NanoQL Assistant's remote keyboard works too, but it sends characters prepared for the QL: NanoLynx

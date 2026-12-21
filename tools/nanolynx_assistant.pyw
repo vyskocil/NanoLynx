@@ -58,6 +58,8 @@ FRENCH = {
         "ordinateur (AZERTY ou QWERTY, Mac ou PC). Les lettres sont celles du Lynx : majuscules sans "
         "Shift, minuscules avec Shift (ou l'inverse, case décochée ci-dessous). Un caractère absent du Lynx donne l'autre caractère de sa "
         "touche : é/2 donne toujours 2, ù/% toujours %.\n\n"
+        "Pour les jeux, « Touches par position » ne traduit plus rien : chaque touche appuie sur la "
+        "touche du Lynx placée au même endroit sur un clavier QWERTY, et Shift passe tel quel.\n\n"
         "F6 rend le clavier à l'ordinateur, F12 ouvre le menu de NanoLynx, F10 réinitialise le Lynx. "
         "Sur Mac, Terminal ou Python doit être autorisé dans Confidentialité et sécurité > "
         "Surveillance de l'entrée et Accessibilité."
@@ -66,6 +68,8 @@ FRENCH = {
         "Chiffres sans Shift sur la rangée du haut (comme sur le Lynx)",
     "Capital letters without Shift (as on the Lynx)":
         "Majuscules sans Shift pour les lettres (comme sur le Lynx)",
+    "Keys by position, no translation (for games)":
+        "Touches par position, sans traduction (pour les jeux)",
     "Start the keyboard": "Activer le clavier",
     "Stop the keyboard": "Arrêter le clavier",
     "Show what each key gives": "Afficher ce que donne chaque touche",
@@ -121,6 +125,8 @@ ENGLISH = {
         "(or the other way round, box unticked below). "
         "A character the Lynx does not have gives the other one of its key: é/2 always types 2, "
         "ù/% always %.\n\n"
+        "For games, \"Keys by position\" translates nothing: each key presses the Lynx key at the "
+        "same place on a QWERTY keyboard, and Shift passes as it is.\n\n"
         "F6 gives the keyboard back to the computer, F12 opens the NanoLynx menu, F10 resets the Lynx. "
         "On a Mac, Terminal or Python must be allowed under Privacy & Security > Input Monitoring "
         "and Accessibility."
@@ -150,6 +156,8 @@ class Assistant(tk.Tk):
         self.digits_first.trace_add("write", self._options_changed)
         self.capitals_first = tk.BooleanVar(value=self.settings.get("capitals_first", True))
         self.capitals_first.trace_add("write", self._options_changed)
+        self.positional = tk.BooleanVar(value=self.settings.get("positional", False))
+        self.positional.trace_add("write", self._options_changed)
         default_rom = REPOSITORY.parent / "Lynx48_MiSTer" / "roms" / "boot.rom"
         self.card = tk.StringVar(value=self.settings.get("card", ""))
         self.rom = tk.StringVar(value=self.settings.get(
@@ -182,6 +190,7 @@ class Assistant(tk.Tk):
     def _save_settings(self) -> None:
         values = {"language": self.language.get(), "port": self.port_value(),
                   "digits_first": self.digits_first.get(), "capitals_first": self.capitals_first.get(),
+                  "positional": self.positional.get(),
                   "card": self.card.get(),
                   "rom": self.rom.get(), "blank_disks": self.blank_disks.get(),
                   "bitstream": self.bitstream.get()}
@@ -273,10 +282,17 @@ class Assistant(tk.Tk):
 
     def _build_keyboard(self, parent) -> None:
         self._paragraph(parent, "keyboard_help")
-        self._text(ttk.Checkbutton(parent, variable=self.digits_first),
-                   "Digits without Shift on the number row (as on the Lynx)").pack(anchor="w", pady=4)
-        self._text(ttk.Checkbutton(parent, variable=self.capitals_first),
-                   "Capital letters without Shift (as on the Lynx)").pack(anchor="w", pady=4)
+        self.translation_boxes = [
+            self._text(ttk.Checkbutton(parent, variable=self.digits_first),
+                       "Digits without Shift on the number row (as on the Lynx)"),
+            self._text(ttk.Checkbutton(parent, variable=self.capitals_first),
+                       "Capital letters without Shift (as on the Lynx)"),
+        ]
+        for box in self.translation_boxes:
+            box.pack(anchor="w", pady=4)
+        self._text(ttk.Checkbutton(parent, variable=self.positional),
+                   "Keys by position, no translation (for games)").pack(anchor="w", pady=4)
+        self._grey_translation()
         buttons = ttk.Frame(parent)
         buttons.pack(anchor="w", pady=6)
         self.start_button = self._text(ttk.Button(buttons, command=self.start_keyboard), "Start the keyboard")
@@ -506,11 +522,7 @@ class Assistant(tk.Tk):
         self.stop_file.unlink(missing_ok=True)
         self._write_options()
         command = self.link_command("keyboard", "--stop-file", str(self.stop_file),
-                                    "--option-file", str(OPTION_FILE))
-        if not self.digits_first.get():
-            command.append("--shifted-digits")
-        if not self.capitals_first.get():
-            command.append("--small-letters")
+                                    "--option-file", str(OPTION_FILE), *self._keyboard_options())
         try:
             self.keyboard = self._spawn(command)
         except OSError as error:
@@ -522,16 +534,34 @@ class Assistant(tk.Tk):
         self._set_status("Keyboard active: F6 or Stop gives it back")
         self._refresh_buttons()
 
+    def _keyboard_options(self) -> list[str]:
+        options = []
+        if not self.digits_first.get():
+            options.append("--shifted-digits")
+        if not self.capitals_first.get():
+            options.append("--small-letters")
+        if self.positional.get():
+            options.append("--positional")
+        return options
+
     def _write_options(self) -> None:
         try:
             OPTION_FILE.write_text(json.dumps({"digits_first": self.digits_first.get(),
-                                               "capitals_first": self.capitals_first.get()}),
+                                               "capitals_first": self.capitals_first.get(),
+                                               "positional": self.positional.get()}),
                                    encoding="utf-8")
         except OSError as error:
             self._append(f"{error}\n")
 
+    def _grey_translation(self) -> None:
+        # By position, nothing is translated: the two translation options do not apply.
+        state = "disabled" if self.positional.get() else "!disabled"
+        for box in getattr(self, "translation_boxes", ()):
+            box.state([state])
+
     def _options_changed(self, *_args) -> None:
         # A running keyboard reads the option file again within 0.2 s.
+        self._grey_translation()
         self._write_options()
         self._save_settings()
 
@@ -540,11 +570,7 @@ class Assistant(tk.Tk):
             self.stop_file.touch()
 
     def show_keymap(self) -> None:
-        command = [sys.executable, str(LINK), "keymap"]
-        if not self.digits_first.get():
-            command.append("--shifted-digits")
-        if not self.capitals_first.get():
-            command.append("--small-letters")
+        command = [sys.executable, str(LINK), "keymap", *self._keyboard_options()]
         self.run([command], "Show what each key gives", uses_link=False)
 
     def send_files(self) -> None:

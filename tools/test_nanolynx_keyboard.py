@@ -131,6 +131,89 @@ class Bindings(unittest.TestCase):
         self.assertEqual(nl.bind_key(0x2C, MAC_FR, False, False, False).usages, {0x2C})
 
 
+class Positional(unittest.TestCase):
+    """Keys by position: the Lynx key at the QWERTY place, whatever the layout."""
+
+    def check(self, usage, shift, usages, translated, text=None, ctrl=False):
+        b = nl.bind_position(usage, shift, ctrl)
+        self.assertEqual((b.usages, b.translated), (usages, translated), hex(usage))
+        if text is not None:
+            self.assertEqual(b.text, text)
+
+    def test_letters_by_position(self):
+        self.check(0x14, False, {0x14}, False, "Q")      # AZERTY A key: the Lynx Q
+        self.check(0x14, True, {0x14}, False, "q")       # Shift passes as it is
+        self.check(0x04, False, {0x04}, False, "A")
+
+    def test_number_row_by_position(self):
+        self.check(0x1E, False, {0x1E}, True, "1")
+        self.check(0x1E, True, {0x1E, SHIFT}, True, "!")
+        self.check(0x1F, True, {0x34, SHIFT}, True, '"')     # Lynx Shift+2
+        self.check(0x24, True, {0x34}, True, "'")            # Lynx Shift+7
+        self.check(0x27, True, {0x2D, SHIFT}, True, "_")     # Lynx Shift+0
+
+    def test_signs_by_position(self):
+        self.check(0x2E, False, {0x1F, SHIFT}, True, "@")    # the Lynx @ where PC = is
+        self.check(0x2E, True, {0x35}, True, "`")
+        self.check(0x33, False, {0x33}, True, ";")
+        self.check(0x34, False, {0x33, SHIFT}, True, ":")    # Lynx : right of ;
+        self.check(0x34, True, {0x25, SHIFT}, True, "*")
+        self.check(0x2F, True, {0x23, SHIFT}, True, "^")
+        self.check(0x36, True, {0x36, SHIFT}, True, "<")
+
+    def test_every_position_is_decoded_back(self):
+        # What is sent, decoded by us_symbol() of the FPGA, is the Lynx key that
+        # position() puts at that place, with the host's Shift.
+        import re
+        hid = (Path(__file__).resolve().parent.parent / "src" / "companion" /
+               "lynx_companion_hid.sv").read_text(encoding="utf-8")
+        names = {n: int(v) for n, v in re.findall(r"\b(L\w+) = 7'd(\d+)", hid)}
+        place = {int(u, 16): int(r) * 8 + int(b) for u, r, b in
+                 re.findall(r"7'h(\w\w): position = \{1'b1, 4'd(\d), 3'd(\d)\}", hid)}
+        start = hid.index("function [9:0] us_symbol")
+        body = hid[start:hid.index("endfunction", start)]
+        key = r"(?:\{2'b11, 1'b(\d), (\w+)\}|FR_NONE)"
+        decoded = {}
+        for usage, s1, k1, s0, k0 in re.findall(
+                rf"7'h(\w\w): us_symbol = shift \? {key}\s*: {key};", body):
+            decoded[(int(usage, 16), True)] = (s1 == "1", names[k1]) if k1 else None
+            decoded[(int(usage, 16), False)] = (s0 == "1", names[k0]) if k0 else None
+        self.assertGreater(len(decoded), 30)
+        for usage, signs in nl.LYNX_POSITIONS.items():
+            for shift in (False, True):
+                b = nl.bind_position(usage, shift, False)
+                if b is None:
+                    continue
+                (us,) = b.usages - {SHIFT}
+                self.assertEqual(decoded[(us, SHIFT in b.usages)], (shift, place[usage]),
+                                 (hex(usage), shift, b.text))
+
+    def test_no_lynx_key(self):
+        for usage in (0x31, 0x35, 0x64):
+            self.assertIsNone(nl.bind_position(usage, False, False), hex(usage))
+        self.assertIsNone(nl.bind_position(0x30, True, False))   # Shift+]
+
+    def test_passed_as_they_are(self):
+        for usage in (0x28, 0x29, 0x2A, 0x2C, 0x39, 0x45, 0x50, 0x59, 0x55):
+            self.check(usage, True, {usage}, False)
+        self.check(0x1E, True, {0x1E}, False, ctrl=True)     # Ctrl: by position in NanoLynx
+
+    def test_engine_keeps_the_host_shift(self):
+        link = FakeLink()
+        engine = nl.KeyboardEngine(link, MAC_FR, positional=True)
+        engine.MINIMUM_HOLD = 0
+        sleep = nl.time.sleep
+        nl.time.sleep = lambda s: link.events.append(("wait", s))
+        try:
+            engine.press(SHIFT)
+            engine.press(0x14)           # Shift + AZERTY A key: Lynx Shift+Q
+            engine.release(0x14)
+            engine.release(SHIFT)
+        finally:
+            nl.time.sleep = sleep
+        self.assertEqual(link.events, [("+", SHIFT), ("+", 0x14), ("-", 0x14), ("-", SHIFT)])
+
+
 class Engine(unittest.TestCase):
     def setUp(self):
         self.link = FakeLink()

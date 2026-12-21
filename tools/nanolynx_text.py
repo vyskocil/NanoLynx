@@ -108,6 +108,8 @@ FR = {
     "Number row: as on this computer.": "Rangée du haut : comme sur cet ordinateur.",
     "Letters: capitals without Shift.": "Lettres : majuscules sans Shift.",
     "Letters: small letters without Shift.": "Lettres : minuscules sans Shift.",
+    "Keys by position, no translation.": "Touches par position, sans traduction.",
+    "Keys translated by this computer's layout.": "Touches traduites par la disposition de cet ordinateur.",
     "NanoLynx keyboard stopped.": "Clavier NanoLynx arrêté.",
     "macOS has not allowed keyboard monitoring. In System Settings > Privacy & Security, allow "
     "Terminal (or {python}) under Input Monitoring and Accessibility, then start again.":

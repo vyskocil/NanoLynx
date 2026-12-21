@@ -619,6 +619,22 @@ US_KEYS = {
 }
 LYNX_SIGNS = set("1234567890 -_=+[];:'\",<.>/?!@#$%^&*()`")
 
+# Keys by position (--positional, for games): the Lynx key at the same place
+# as each key of a US QWERTY keyboard (the position() table of
+# src/companion/lynx_companion_hid.sv), and what it types alone and with the
+# Lynx's Shift. NanoLynx decodes NanoQL Link's keys as characters, so each
+# one is sent as the US key and Shift of that character (US_KEYS), which
+# gives back exactly this Lynx key and Shift. The Lynx's ] has no Shift
+# character in that decoding: Shift+] gives nothing. Letters, space and the
+# other keys already go by position and are sent as they are.
+LYNX_POSITIONS = {
+    0x1E: "1!", 0x1F: "2\"", 0x20: "3#", 0x21: "4$", 0x22: "5%", 0x23: "6&",
+    0x24: "7'", 0x25: "8(", 0x26: "9)", 0x27: "0_", 0x2D: "-=", 0x2E: "@`",
+    0x2F: "[^", 0x30: "]", 0x33: ";+", 0x34: ":*", 0x36: ",<", 0x37: ".>", 0x38: "/?",
+}
+LETTERS = range(0x04, 0x1E)
+KEYPAD = {*range(0x54, 0x58), *range(0x59, 0x64), 0x67}
+
 # (Shift, AltGr/Option) -> character, for one physical key
 CharTable = dict[int, dict[tuple[bool, bool], str]]
 
@@ -819,6 +835,23 @@ def bind_key(usage: int, chars: CharTable, shift: bool, altgr: bool, ctrl: bool,
     return Binding({us_usage, MOD_LSHIFT} if us_shift else {us_usage}, True, char)
 
 
+def bind_position(usage: int, shift: bool, ctrl: bool) -> Binding | None:
+    """Keys by position: the Lynx key at the same place on a QWERTY keyboard,
+    whatever this computer's layout; Shift and Ctrl pass as the Lynx's own."""
+    if usage in LETTERS:
+        letter = chr(ord("A") + usage - 0x04)
+        return Binding({usage}, False, f"Ctrl+{letter}" if ctrl else letter.lower() if shift else letter)
+    if usage in SPECIAL_USAGES or usage in KEYPAD or usage == 0x2C or (ctrl and usage in LYNX_POSITIONS):
+        # Ctrl held: NanoLynx takes the key by position, with the Shift as it is.
+        return Binding({usage}, False, tr("space") if usage == 0x2C else tr("key 0x{usage:02x}", usage=usage))
+    signs = LYNX_POSITIONS.get(usage, "")
+    char = signs[1:2] if shift else signs[:1]
+    if not char:
+        return None                     # no Lynx key there (` \ and the ISO key)
+    us_usage, us_shift = US_KEYS[char]
+    return Binding({us_usage, MOD_LSHIFT} if us_shift else {us_usage}, True, char)
+
+
 class KeyboardEngine:
     """Physical key events -> Lynx key events, NanoQL Link's way: a modifier
     reaches the Lynx 12 ms before its key, and a key stays down at least
@@ -827,11 +860,13 @@ class KeyboardEngine:
     MINIMUM_HOLD = 0.085
 
     def __init__(self, link, chars: CharTable, digits_first: bool = True,
-                 option_file: Path | None = None, capitals_first: bool = True):
+                 option_file: Path | None = None, capitals_first: bool = True,
+                 positional: bool = False):
         self.link = link
         self.chars = chars
         self.digits_first = digits_first
         self.capitals_first = capitals_first
+        self.positional = positional
         # NanoLynx Assistant rewrites this file when an option changes: it is
         # read again while the keyboard runs, so the change applies at once.
         self.option_file = option_file
@@ -855,8 +890,11 @@ class KeyboardEngine:
                 sys.platform == "darwin" and MOD_LALT in self.modifiers)
             ctrl = bool(self.modifiers & {MOD_LCTRL, MOD_RCTRL}) and not (
                 os.name == "nt" and MOD_RALT in self.modifiers)
-            binding = bind_key(usage, self.chars, shift, altgr, ctrl, self.digits_first,
-                               self.capitals_first)
+            if self.positional:
+                binding = bind_position(usage, shift, ctrl)
+            else:
+                binding = bind_key(usage, self.chars, shift, altgr, ctrl, self.digits_first,
+                                   self.capitals_first)
             if binding is None:
                 return
             self.active[usage] = (binding, time.monotonic())
@@ -901,6 +939,11 @@ class KeyboardEngine:
             self.capitals_first = capitals_first
             print(tr("Letters: capitals without Shift.") if capitals_first
                   else tr("Letters: small letters without Shift."), flush=True)
+        positional = bool(options.get("positional", self.positional))
+        if positional != self.positional:
+            self.positional = positional
+            print(tr("Keys by position, no translation.") if positional
+                  else tr("Keys translated by this computer's layout."), flush=True)
 
     def service(self) -> None:
         if self.option_file is not None and time.monotonic() - self.option_checked > 0.2:
@@ -959,7 +1002,8 @@ def keyboard_banner() -> None:
 
 
 def interactive_keyboard_mac(link: NanoLynxLink, digits_first: bool, stop_file: Path | None,
-                             option_file: Path | None = None, capitals_first: bool = True) -> None:
+                             option_file: Path | None = None, capitals_first: bool = True,
+                             positional: bool = False) -> None:
     try:
         from pynput import keyboard
     except ImportError:
@@ -974,7 +1018,7 @@ def interactive_keyboard_mac(link: NanoLynxLink, digits_first: bool, stop_file: 
                 python=sys.executable))
     except ImportError:
         pass
-    engine = KeyboardEngine(link, mac_char_table(), digits_first, option_file, capitals_first)
+    engine = KeyboardEngine(link, mac_char_table(), digits_first, option_file, capitals_first, positional)
     events: queue.Queue[tuple[bool, int]] = queue.Queue()
 
     def usage_of(key) -> int | None:
@@ -1022,10 +1066,11 @@ def interactive_keyboard_mac(link: NanoLynxLink, digits_first: bool, stop_file: 
 
 
 def interactive_keyboard_windows(link: NanoLynxLink, digits_first: bool, stop_file: Path | None,
-                                 option_file: Path | None = None, capitals_first: bool = True) -> None:
+                                 option_file: Path | None = None, capitals_first: bool = True,
+                                 positional: bool = False) -> None:
     import msvcrt
     keymap, chars = windows_keymap()
-    engine = KeyboardEngine(link, chars, digits_first, option_file, capitals_first)
+    engine = KeyboardEngine(link, chars, digits_first, option_file, capitals_first, positional)
     get_state = ctypes.windll.user32.GetAsyncKeyState
     down = {vk for vk in keymap if get_state(vk) & 0x8000}
     keyboard_banner()
@@ -1048,11 +1093,12 @@ def interactive_keyboard_windows(link: NanoLynxLink, digits_first: bool, stop_fi
 
 
 def interactive_keyboard(link: NanoLynxLink, digits_first: bool, stop_file: Path | None,
-                         option_file: Path | None = None, capitals_first: bool = True) -> None:
+                         option_file: Path | None = None, capitals_first: bool = True,
+                         positional: bool = False) -> None:
     if os.name == "nt":
-        interactive_keyboard_windows(link, digits_first, stop_file, option_file, capitals_first)
+        interactive_keyboard_windows(link, digits_first, stop_file, option_file, capitals_first, positional)
     elif sys.platform == "darwin":
-        interactive_keyboard_mac(link, digits_first, stop_file, option_file, capitals_first)
+        interactive_keyboard_mac(link, digits_first, stop_file, option_file, capitals_first, positional)
     else:
         raise RuntimeError(tr("The remote keyboard supports macOS and Windows."))
 
@@ -1065,14 +1111,15 @@ def host_char_table() -> CharTable:
     raise RuntimeError(tr("The keyboard layout can be read on macOS and Windows."))
 
 
-def print_keymap(digits_first: bool, capitals_first: bool = True) -> None:
+def print_keymap(digits_first: bool, capitals_first: bool = True, positional: bool = False) -> None:
     chars = host_char_table()
     names = {usage: chars[usage][(False, False)] for usage in chars}
     print(tr("key   alone  Shift  AltGr/Option  Shift+AltGr"))
     for usage in sorted(set(chars) - MODIFIERS):
         cells = []
         for shift, altgr in ((False, False), (True, False), (False, True), (True, True)):
-            binding = bind_key(usage, chars, shift, altgr, False, digits_first, capitals_first)
+            binding = (bind_position(usage, shift, False) if positional else
+                       bind_key(usage, chars, shift, altgr, False, digits_first, capitals_first))
             cells.append("-" if binding is None else binding.text)
         print(f"{names[usage] or hex(usage):5s} {cells[0]:6s} {cells[1]:6s} {cells[2]:13s} {cells[3]}")
 
@@ -1091,9 +1138,13 @@ def main() -> int:
                          help="the number row as on this computer (digits with Shift if AZERTY)")
         sub.add_argument("--small-letters", action="store_true",
                          help="letters give small letters without Shift, capitals with Shift")
+        sub.add_argument("--positional", action="store_true",
+                         help="keys by position, no translation: the Lynx key at the same place on a "
+                              "QWERTY keyboard, Shift as it is (for games)")
     keyboard.add_argument("--stop-file", type=Path, help="stop when this file appears")
     keyboard.add_argument("--option-file", type=Path,
-                          help='JSON options read again while running: {"digits_first": true, "capitals_first": true}')
+                          help='JSON options read again while running: '
+                               '{"digits_first": true, "capitals_first": true, "positional": false}')
     sd_list = commands.add_parser("sd-list", help="list a folder of NanoQL/Drive1")
     sd_list.add_argument("path", nargs="?", default="")
     sd_list.add_argument("--json", action="store_true")
@@ -1116,7 +1167,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.command == "keymap":
-        print_keymap(not args.shifted_digits, not args.small_letters)
+        print_keymap(not args.shifted_digits, not args.small_letters, args.positional)
         return 0
     if args.command == "fpga-flash" and not args.yes:
         if input(tr("Replace the bitstream in the FPGA Flash? [y/N] ")).strip().lower() not in ("y", "o", "yes", "oui"):
@@ -1137,7 +1188,7 @@ def main() -> int:
                           "NanoQL Assistant (NanoQL v0.3.10 or later)."))
         elif args.command == "keyboard":
             interactive_keyboard(link, not args.shifted_digits, args.stop_file, args.option_file,
-                                 not args.small_letters)
+                                 not args.small_letters, args.positional)
             print(tr("NanoLynx keyboard stopped."), flush=True)
         elif args.command == "sd-list":
             if args.create and args.path:
