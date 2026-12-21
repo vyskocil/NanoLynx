@@ -499,11 +499,12 @@ module tb_lynx_boot;
     wire [10:0] hx;
     wire [9:0]  hy;
     wire [23:0] hrgb, boot_rgb;
-    integer vmode_arg, smooth_arg, scan_arg;
+    integer vmode_arg, smooth_arg, scan_arg, scan3_arg;
     initial begin
         if (!$value$plusargs("vmode=%d", vmode_arg)) vmode_arg = 0;
         if (!$value$plusargs("smooth=%d", smooth_arg)) smooth_arg = 0;
         if (!$value$plusargs("scan=%d", scan_arg)) scan_arg = 0;
+        if (!$value$plusargs("scan3=%d", scan3_arg)) scan3_arg = 0;
     end
     wire [10:0] hline_w;
     wire hlocked;
@@ -511,7 +512,7 @@ module tb_lynx_boot;
         .clk_sys(clk), .lynx_de(vid_de), .lynx_vsync(vs), .lynx_ma(vid_ma), .lynx_regs(vid_regs),
         .lynx_altg(vid_altg), .lynx_off(vid_off), .clk_hdmi(clk_hdmi), .reset(sys_reset),
         .video_mode(vmode_arg[1:0]), .video_wide(wide_arg[0]),
-        .video_smooth(smooth_arg[0]), .video_scan(scan_arg[1:0]), .vram_a2(vid_a2), .vram_q2(vid_q2),
+        .video_smooth(smooth_arg[0]), .video_scan(scan_arg[1:0]), .video_scan3(scan3_arg[0]), .vram_a2(vid_a2), .vram_q2(vid_q2),
         .vram_a3(vid_a3), .vram_q3(vid_q3), .vram_a4(vid_a4), .vram_q4(vid_q4), .lynx_m128(vid_m128),
         .line_width(hline_w), .locked(hlocked), .frame_m128(),
         .x(hx), .y(hy), .rgb(hrgb),
@@ -630,11 +631,12 @@ module tb_lynx_boot;
             if (hline_w > hw_max) hw_max <= hline_w;
         end
 
-    // the Lynx lines as lynx_video_hdmi writes them into its line buffer
+    // the Lynx lines as lynx_video_hdmi writes them into its line buffer (not line_buf2, which
+    // holds the next line, already taken at its own turn)
     integer fk;
     reg [23:0] fword;
     always @(posedge clk_hdmi)
-        if (hdmi_video.t2_v == 2'b11 && !hdmi_video.t2_c && !hdmi_video.src_y[8]) begin
+        if (hdmi_video.t2_v == 2'b11 && !hdmi_video.t2_c && !hdmi_video.t2_s && !hdmi_video.src_y[8]) begin
             fword = !hdmi_video.t2_in ? 24'h0 :
                     hdmi_video.m128 ? {hdmi_video.red_t, hdmi_video.green_t, hdmi_video.blue_t} :
                     {hdmi_video.off2_s[1] ? 8'h00 : vid_q2, hdmi_video.green_t, hdmi_video.blue_t};

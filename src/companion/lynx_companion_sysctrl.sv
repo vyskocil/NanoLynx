@@ -29,6 +29,7 @@ module lynx_companion_sysctrl (
     output reg        video_wide,     // G  Aspect Original / Wide
     output reg        video_smooth,   // S  Smoothing Off / On
     output reg  [1:0] video_scan,     // L  Scanlines Off / Light / Medium / Strong
+    output reg        video_scan3,    // H  Scanline size All lines / x3 cropped
     output reg        azerty,         // K  USB keyboard QWERTY / AZERTY
     output reg        swap_joy,       // J  Swap joysticks
     output reg        tape_info,      // I  Tape info line Off / On (default On)
@@ -70,6 +71,7 @@ module lynx_companion_sysctrl (
             video_wide <= 1'b0;
             video_smooth <= 1'b0;
             video_scan <= 2'd0;
+            video_scan3 <= 1'b0;
             azerty <= 1'b0;
             swap_joy <= 1'b0;
             tape_info <= 1'b1;
@@ -118,6 +120,7 @@ module lynx_companion_sysctrl (
                                     "G": video_wide <= data_in[0];
                                     "S": video_smooth <= data_in[0];
                                     "L": video_scan <= data_in[1:0];
+                                    "H": video_scan3 <= data_in[0];
                                     "K": azerty <= data_in[0];
                                     "J": swap_joy <= data_in[0];
                                     "I": tape_info <= data_in[0];

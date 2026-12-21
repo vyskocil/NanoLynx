@@ -23,13 +23,14 @@ module tb_companion;
     wire [1:0] sys_reset, model;
     wire paused, cas_off, tape_normal, tape_audio, rewind, wide, kb_fr, swap;
     wire [1:0] v60, scan;
+    wire       scan3;
     wire smooth;
     lynx_companion_sysctrl sys (
         .clk(clk), .reset(reset), .data_strobe(sys_strobe), .data_start(start), .data_in(din),
         .data_out(sys_out), .sd_irq(1'b0), .sd_iack(), .int_out_n(), .buttons(2'b00),
         .system_reset(sys_reset), .paused(paused), .model(model), .cas_off(cas_off),
         .tape_normal(tape_normal), .tape_audio(tape_audio), .tape_rewind(rewind), .video_mode(v60),
-        .video_wide(wide), .video_smooth(smooth), .video_scan(scan), .azerty(kb_fr), .swap_joy(swap), .status_seen(), .config_seen()
+        .video_wide(wide), .video_smooth(smooth), .video_scan(scan), .video_scan3(scan3), .azerty(kb_fr), .swap_joy(swap), .status_seen(), .config_seen()
     );
 
     integer errors = 0;
@@ -222,6 +223,7 @@ module tb_companion;
         send(1, 8'd4, "V", 8'd3, 2);           if (v60 != 2'd3) begin errors = errors + 1; $display("FAIL 50 Hz locked"); end
         send(1, 8'd4, "S", 8'd1, 2);           if (!smooth) begin errors = errors + 1; $display("FAIL smoothing"); end
         send(1, 8'd4, "L", 8'd3, 2);           if (scan != 2'd3) begin errors = errors + 1; $display("FAIL scanlines"); end
+        send(1, 8'd4, "H", 8'd1, 2);           if (scan3 != 1'b1) begin errors = errors + 1; $display("FAIL scanline size"); end
         send(1, 8'd4, "R", 8'd0, 2);           if (sys_reset !== 0) begin errors = errors + 1; $display("FAIL reset"); end
         // identity: 5c 42 00
         @(posedge clk); din <= 0; start <= 1; sys_strobe <= 1; @(posedge clk); start <= 0; sys_strobe <= 0;
