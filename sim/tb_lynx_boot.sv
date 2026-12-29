@@ -168,8 +168,11 @@ module tb_lynx_boot;
             "P": key_pos = {1'b1,4'd7,3'd1}; "L": key_pos = {1'b1,4'd7,3'd2}; ".": key_pos = {1'b1,4'd7,3'd3};
             ";": key_pos = {1'b1,4'd7,3'd5}; "-": key_pos = {1'b1,4'd8,3'd0}; "/": key_pos = {1'b1,4'd8,3'd3};
             "~": key_pos = {1'b1,4'd9,3'd3};                                   // ~ = RETURN
+            "!": key_pos = {1'b1,4'd0,3'd6};                                   // ! = ESC (and /INT)
             ":": key_pos = {1'b1,4'd8,3'd5};
             "Y": key_pos = {1'b1,4'd4,3'd1};
+            "^": key_pos = {1'b1,4'd0,3'd4}; "v": key_pos = {1'b1,4'd0,3'd5};  // up, down
+            "<": key_pos = {1'b1,4'd9,3'd2}; ">": key_pos = {1'b1,4'd9,3'd5};  // left, right
             default: key_pos = 8'h00;
         endcase
     endfunction
@@ -440,6 +443,14 @@ module tb_lynx_boot;
     //--- the Lynx ----------------------------------------------------------------------------
     // +rphase=N moves the reset release by N clocks against the free-running
     // CPU clock-enable divider, as happens from one reset to the next on hardware
+    // +ackio=1: the menu's Interrupts: Original (an interrupt acknowledge writes to a port);
+    // +ackioat=N sets it at frame N only
+    integer ackio_arg, ackioat_arg;
+    initial begin
+        if (!$value$plusargs("ackio=%d", ackio_arg)) ackio_arg = 0;
+        if (!$value$plusargs("ackioat=%d", ackioat_arg)) ackioat_arg = 0;
+    end
+    wire ackio = ackio_arg != 0 && frame >= ackioat_arg;
     integer rphase_arg;
     initial if (!$value$plusargs("rphase=%d", rphase_arg)) rphase_arg = 0;
     reg [15:0] lynx_reset_count = 16'hffff;
@@ -461,7 +472,7 @@ module tb_lynx_boot;
     wire [2:0] tape_speed;
 
     lynx_machine lynx (
-        .clock(clk), .reset(lynx_reset), .model(model), .casM(1'b1), .turbo(turbo || tap_turbo), .pause(1'b0),
+        .clock(clk), .reset(lynx_reset), .model(model), .casM(1'b1), .ackIo(ackio), .turbo(turbo || tap_turbo), .pause(1'b0),
         .rom_rd(mem_rom_rd), .rom_addr(mem_rom_addr), .ram_rd(mem_ram_rd), .ram_rd4(mem_ram_rd4), .ram_wr(mem_ram_wr),
         .ram_addr(mem_ram_addr), .ram_wdata(mem_wdata), .mem_q(mem_q), .wait_n(mem_wait_n),
         .row(row), .col(col), .esc(usb_mode ? hid_esc : !key[0][6]), .joy0(8'hff), .joy1(8'hff),
@@ -474,6 +485,36 @@ module tb_lynx_boot;
         .vid_clk(clk_hdmi), .vid_a2(vid_a2), .vid_q2(vid_q2), .vid_a3(vid_a3), .vid_q3(vid_q3),
         .vid_a4(vid_a4), .vid_q4(vid_q4), .vid_m128(vid_m128)
     );
+
+    //--- interrupts ----------------------------------------------------------------------------
+    // Every frame report gives the CURSOR pulses and the acknowledges since the last one;
+    // +intlog=N prints the first N acknowledges from frame +intfrom=F on: 6845 line and
+    // character, PC on the address bus, then the ports as they are a few clocks later.
+    integer intlog_arg, intfrom_arg, int_n = 0, int_acks = 0, int_curs = 0;
+    initial begin
+        if (!$value$plusargs("intlog=%d", intlog_arg)) intlog_arg = 0;
+        if (!$value$plusargs("intfrom=%d", intfrom_arg)) intfrom_arg = 0;
+    end
+    wire inta = !lynx.iorq && !lynx.m1;
+    reg [3:0] inta_d = 4'd0;
+    reg       cur_d = 1'b0;
+    always @(posedge clk) begin
+        inta_d <= {inta_d[2:0], inta};
+        cur_d  <= lynx.cursor;
+        if (lynx.cursor && !cur_d) int_curs = int_curs + 1;
+        if (inta && !inta_d[0]) begin
+            int_acks = int_acks + 1;
+            if (frame >= intfrom_arg && int_n < intlog_arg)
+                $write("INTA f%0d line %0d char %0d PC %h data %h", frame,
+                       lynx.crtc.row * (lynx.crtc.R9_v_max_line + 1) + lynx.crtc.line, lynx.crtc.hcc, lynx.a,
+                       m128_sel ? lynx.d128 : lynx.d48);
+        end
+        if (inta_d[2] && !inta_d[3] && frame >= intfrom_arg && int_n < intlog_arg) begin
+            int_n = int_n + 1;
+            $display(" -> 7F=%h 80=%b 84=%h", lynx.lynx48.reg7F, lynx.lynx48.reg80, lynx.lynx48.reg84);
+        end
+    end
+    wire m128_sel = model == 2'd3;
 
     //--- statistics --------------------------------------------------------------------------
     integer wait_clocks = 0, cpu_reads = 0, ce_mismatch = 0;
@@ -683,6 +724,8 @@ module tb_lynx_boot;
                 if (tap_len != 0) $display("    tape at %0d / %0d (%0d%%), motor %0d, running %0d", tap_pos, tap_len,
                                            tap_pos * 100 / tap_len, motor, tap_running);
                 $display("    HDMI: lines of %0d to %0d clocks", hw_min, hw_max);
+                $display("    interrupts: %0d CURSOR pulses, %0d acknowledges since the last report", int_curs, int_acks);
+                int_curs = 0; int_acks = 0;
                 hw_clear <= ~hw_clear;
                 $display("    HDMI: locked %0d, pending %0d, start address %h, R1 %0d R6 %0d R9 %0d",
                          hlocked, hdmi_video.pending, hdmi_video.new_ma, hdmi_video.new_regs[7:0],

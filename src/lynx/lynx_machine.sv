@@ -25,6 +25,7 @@ module lynx_machine
 	input  wire        reset,          // active high
 	input  wire [ 1:0] model,          // 0 48K, 1 96K, 2 96K Scorpion, 3 128K (latched by the top)
 	input  wire        casM,           // Kyp's "bank 2 CAS enable" (48K / 96K)
+	input  wire        ackIo,          // 1: stock 48K / 96K board, interrupt acknowledge = port write (lynx_48k)
 	input  wire        turbo,          // 1: CPU 16 MHz (tape loading)
 	input  wire        pause,          // 1: CPU stopped
 
@@ -253,6 +254,7 @@ module lynx_machine
 		.casM   (casM            ),
 		.dosM   (ramM            ),   // disk interface on the 96K models (MAME lynx96k)
 		.brk    (esc             ),
+		.ackIo  (ackIo           ),
 		.clock  (clock           ),
 		.pe04M  (pe_cpu          ),
 		.reset  (!reset && !m128 ),

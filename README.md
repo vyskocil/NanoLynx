@@ -167,7 +167,8 @@ broche 29 ──[ 2,2 kΩ ]──┬──[ 10 µF + ]──┬─►  2  son dr
 | Disk | image `.LDF` (Lynx 96K : `XROM` puis `EXT DIR`, `EXT LOAD "NOM"`) |
 | Machine › ROM | jeu de ROM (`lynx_boot.rom`) |
 | Machine › Model | Lynx 48K, Lynx 96K, 96K Scorpion, Lynx 128K (appliqué avec une réinitialisation) |
-| Machine › CAS blanking | Off (défaut) / On (nécessaire aux aventures Level 9 ; le texte blanc montre alors des franges colorées pendant que la ROM écrit à l'écran) |
+| Machine › CAS blanking | Off (défaut) / On (nécessaire aux aventures Level 9 ; le texte blanc montre alors des franges colorées pendant que la ROM écrit à l'écran). Appliqué tout de suite, sans effet sur le 128K |
+| Machine › Interrupts | SPlynx fix (défaut) / Original : ce que fait un acquittement d'interruption sur un 48K ou un 96K, voir [Interruptions du curseur](#interruptions-du-curseur). Appliqué tout de suite, sans effet sur le 128K |
 | Machine › Tape speed | 4x (défaut : CPU et bande 4 fois plus vite tant que le moteur tourne) / Normal |
 | Machine › Reset Lynx | |
 | Display › HDMI (toujours 720p) | 50 Hz (défaut : lignes fixes au plus près du rythme du Lynx, comme NanoQL ; marche avec les cartes de capture) / 60 Hz / 50 Hz std (720p 50 Hz standard) / 50 Hz lock (verrouillé exactement sur le Lynx, sans glissement ; lignes de longueur variable, que certains écrans et cartes de capture refusent) |
@@ -201,6 +202,13 @@ Sur une cassette à plusieurs fichiers, la ligne donne le fichier suivant à cha
 `TAPE 5` charge très vite. ESC interrompt un LOAD qui attend. Un `.WAV` (PCM 8 ou 16 bits) est joué
 tel qu'enregistré : tapez le `TAPE n` utilisé à l'enregistrement. Pour le turbo, préférez un WAV
 8 bits mono : le BL616 doit fournir les secteurs au rythme du signal.
+
+### Interruptions du curseur
+
+*Machine › Interrupts* choisit entre la carte 48K / 96K d'origine, dont l'acquittement d'interruption écrit
+par erreur dans un port, et la correction SPlynx (défaut). Le fonctionnement, le programme de test
+`INTTEST.TAP` et la démo `CURDEMO.TAP` (48K, 96K et 128K) sont décrits dans
+[docs/INTERRUPTS.md](docs/INTERRUPTS.md#français).
 
 ### Disquettes
 
@@ -435,8 +443,8 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
 
 | Fichier | Origine |
 |---|---|
-| `src/lynx/lynx_48k.v`, `cpu.v`, `vram.v`, `UM6845R.v`, `wd1793.sv`, `lynx_tap.sv`, `lynx_wav.sv`, `t80sv/` | Lynx48_MiSTer (`cpu.v` et `lynx_48k.v` : entrée WAIT_n ajoutée ; `lynx_48k.v`, `vram.v`, `UM6845R.v` : `video_48k` remplacé par le rendu HDMI, qui a sa propre horloge de lecture et reçoit l'état du 6845) |
-| `src/lynx/lynx_128k.v` | `lynx_128k.v` de Lynx48_MiSTer (lynx128 de Kyp) : Z80 et 6845 sortis, interruption du curseur synchrone |
+| `src/lynx/lynx_48k.v`, `cpu.v`, `vram.v`, `UM6845R.v`, `wd1793.sv`, `lynx_tap.sv`, `lynx_wav.sv`, `t80sv/` | Lynx48_MiSTer (`cpu.v` et `lynx_48k.v` : entrée WAIT_n ajoutée ; `lynx_48k.v`, `vram.v`, `UM6845R.v` : `video_48k` remplacé par le rendu HDMI, qui a sa propre horloge de lecture et reçoit l'état du 6845 ; `UM6845R.v` : curseur sur les lignes R10 à R11 incluses, comme un vrai 6845 ; `lynx_48k.v` : acquittement d'interruption de la carte d'origine, en option) |
+| `src/lynx/lynx_128k.v` | `lynx_128k.v` de Lynx48_MiSTer (lynx128 de Kyp) : Z80 et 6845 sortis, interruption du curseur synchrone et longue de 40 µs |
 | `src/lynx/lynx_machine.sv` | dérivé de `lynx_core.sv` de Lynx48_MiSTer (Z80 et 6845 partagés, mémoire externe, pause) |
 | `src/hdmi/`, `src/sdram/sdram.v`, `src/gowin_*`, `src/companion/vendor/`, `src/ws2812_status.sv`, `src/NanoLynx.cst` | NanoQL (MiSTeryNano, hdl-util/hdmi ; `hdmi.sv` : longueur de ligne variable, `tmds_channel.sv` : deux étages) |
 | `src/companion/lynx_companion_sysctrl.sv`, `lynx_companion_osd.sv`, `src/lynx_boot_status.sv`, `src/lynx_rom_loader.sv`, `src/lynx_sd_arbiter.sv`, `src/lynx_hdmi.sv` | adaptés de NanoQL |
@@ -471,11 +479,14 @@ sh sim/run_tape_info.sh
 sh sim/run_disk.sh
 ```
 
+Les simulations des interruptions (`sim/run_int.sh`, `sim/run_int128.sh`) sont décrites dans
+[docs/INTERRUPTS.md](docs/INTERRUPTS.md#simulation).
+
 `run_boot.sh` fait tout le chemin : fausse microSD → chargeur ROM → contrôleur SDRAM → modèle de SDRAM
 → Lynx → rendu HDMI ligne par ligne → images `sim/out/*.ppm` (les lignes du Lynx telles que le rendu
 les lit, `*_scart.ppm` pour la sortie Péritel telle que ses broches la donnent, comparée au HDMI à
 chaque image, et `hdmi_720p.ppm` avec `+hdmi=1`). Options : `+model=0|1|2|3`, `+turbo=1`, `+frames=N`,
-`+keys=texte` (`~` = RETURN), `+keystart=N`, `+wide=1`, `+smooth=1`, `+scan=0|1|2|3`, `+scan3=1` (scanlines x3), `+vmode=0|1|2|3` (50 Hz,
+`+keys=texte` (`~` = RETURN, `!` = ESC), `+keystart=N`, `+wide=1`, `+smooth=1`, `+scan=0|1|2|3`, `+scan3=1` (scanlines x3), `+vmode=0|1|2|3` (50 Hz,
 60 Hz, 50 Hz std, 50 Hz verrouillé), `+locklog=N` (erreur de phase HDMI des N premières images du Lynx), `+tap=fichier.tap` (cassette lue
 par `lynx_tap`, avec `+tapturbo=1` pour le 4x ; la position s'affiche toutes les 20 images).
 `+usb=texte` tape le texte sur un clavier USB AZERTY simulé, à travers `lynx_companion_hid`
@@ -682,7 +693,8 @@ pin 29 ──[ 2.2 kΩ ]──┬──[ 10 µF + ]──┬──►  2  sound 
 | Disk | `.LDF` image (Lynx 96K: `XROM` then `EXT DIR`, `EXT LOAD "NAME"`) |
 | Machine › ROM | ROM set (`lynx_boot.rom`) |
 | Machine › Model | Lynx 48K, Lynx 96K, 96K Scorpion, Lynx 128K (applied with a reset) |
-| Machine › CAS blanking | Off (default) / On (needed by the Level 9 adventures; white text then shows coloured fringes while the ROM writes to the screen) |
+| Machine › CAS blanking | Off (default) / On (needed by the Level 9 adventures; white text then shows coloured fringes while the ROM writes to the screen). Applied at once, no effect on the 128K |
+| Machine › Interrupts | SPlynx fix (default) / Original: what an interrupt acknowledge does on a 48K or a 96K, see [Cursor interrupts](#cursor-interrupts). Applied at once, no effect on the 128K |
 | Machine › Tape speed | 4x (default: CPU and tape 4 times faster while the motor runs) / Normal |
 | Machine › Reset Lynx | |
 | Display › HDMI (always 720p) | 50 Hz (default: fixed lines as close as possible to the Lynx's rate, as NanoQL; works with capture cards) / 60 Hz / 50 Hz std (standard 720p 50 Hz) / 50 Hz lock (locked exactly on the Lynx, no slipping; lines of changing length, which some screens and capture cards refuse) |
@@ -716,6 +728,12 @@ On a tape with several files, the line gives the next file each time the motor s
 turbo, `TAPE 5` loads very fast. ESC interrupts a waiting LOAD. A `.WAV` (8 or 16-bit PCM) is played as
 recorded: type the `TAPE n` used when it was recorded. For the turbo, prefer an 8-bit mono WAV: the
 BL616 must deliver the sectors at the pace of the signal.
+
+### Cursor interrupts
+
+*Machine › Interrupts* chooses between the stock 48K / 96K board, whose interrupt acknowledge writes to a port
+by mistake, and the SPlynx fix (default). How it works, the test program `INTTEST.TAP` and the demo
+`CURDEMO.TAP` (48K, 96K and 128K) are described in [docs/INTERRUPTS.md](docs/INTERRUPTS.md#english).
 
 ### Disks
 
@@ -941,8 +959,8 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
 
 | File | Origin |
 |---|---|
-| `src/lynx/lynx_48k.v`, `cpu.v`, `vram.v`, `UM6845R.v`, `wd1793.sv`, `lynx_tap.sv`, `lynx_wav.sv`, `t80sv/` | Lynx48_MiSTer (`cpu.v` and `lynx_48k.v`: WAIT_n input added; `lynx_48k.v`, `vram.v`, `UM6845R.v`: `video_48k` replaced by the HDMI renderer, which has its own read clock and gets the 6845 state) |
-| `src/lynx/lynx_128k.v` | Lynx48_MiSTer's `lynx_128k.v` (Kyp's lynx128): Z80 and 6845 taken out, synchronous cursor interrupt |
+| `src/lynx/lynx_48k.v`, `cpu.v`, `vram.v`, `UM6845R.v`, `wd1793.sv`, `lynx_tap.sv`, `lynx_wav.sv`, `t80sv/` | Lynx48_MiSTer (`cpu.v` and `lynx_48k.v`: WAIT_n input added; `lynx_48k.v`, `vram.v`, `UM6845R.v`: `video_48k` replaced by the HDMI renderer, which has its own read clock and gets the 6845 state; `UM6845R.v`: cursor on lines R10 to R11 included, as a real 6845; `lynx_48k.v`: the stock board's interrupt acknowledge, as an option) |
+| `src/lynx/lynx_128k.v` | Lynx48_MiSTer's `lynx_128k.v` (Kyp's lynx128): Z80 and 6845 taken out, cursor interrupt synchronous and 40 µs long |
 | `src/lynx/lynx_machine.sv` | derived from Lynx48_MiSTer's `lynx_core.sv` (shared Z80 and 6845, external memory, pause) |
 | `src/hdmi/`, `src/sdram/sdram.v`, `src/gowin_*`, `src/companion/vendor/`, `src/ws2812_status.sv`, `src/NanoLynx.cst` | NanoQL (MiSTeryNano, hdl-util/hdmi; `hdmi.sv`: variable line length, `tmds_channel.sv`: two stages) |
 | `src/companion/lynx_companion_sysctrl.sv`, `lynx_companion_osd.sv`, `src/lynx_boot_status.sv`, `src/lynx_rom_loader.sv`, `src/lynx_sd_arbiter.sv`, `src/lynx_hdmi.sv` | adapted from NanoQL |
@@ -977,11 +995,14 @@ sh sim/run_tape_info.sh
 sh sim/run_disk.sh
 ```
 
+The interrupt simulations (`sim/run_int.sh`, `sim/run_int128.sh`) are described in
+[docs/INTERRUPTS.md](docs/INTERRUPTS.md#simulation-1).
+
 `run_boot.sh` goes the whole way: fake microSD → ROM loader → SDRAM controller → SDRAM model → Lynx →
 line-by-line HDMI renderer → pictures `sim/out/*.ppm` (the Lynx lines as the renderer reads them, and
 `*_scart.ppm` for the SCART output as its pins give it, compared with HDMI at each frame, and
 `hdmi_720p.ppm` with `+hdmi=1`). Options: `+model=0|1|2|3`, `+turbo=1`, `+frames=N`, `+keys=text`
-(`~` = RETURN), `+keystart=N`, `+wide=1`, `+smooth=1`, `+scan=0|1|2|3`, `+scan3=1` (scanlines x3), `+vmode=0|1|2|3` (50 Hz, 60 Hz, 50 Hz std, 50 Hz locked),
+(`~` = RETURN, `!` = ESC), `+keystart=N`, `+wide=1`, `+smooth=1`, `+scan=0|1|2|3`, `+scan3=1` (scanlines x3), `+vmode=0|1|2|3` (50 Hz, 60 Hz, 50 Hz std, 50 Hz locked),
 `+locklog=N` (HDMI phase error of the first N Lynx frames), `+tap=file.tap` (tape played by
 `lynx_tap`, with `+tapturbo=1` for 4x; the position is shown every 20 frames). `+usb=text` types the text on a
 simulated AZERTY USB keyboard, through `lynx_companion_hid` (`|` = one-second pause, `{` = Num Lock,

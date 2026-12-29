@@ -6,10 +6,11 @@
 // reads too (Kyp decoded writes only, so the crtcQ read returned FF); ESC -> /INT.
 // NanoLynx: the Z80 and the 6845 are outside (lynx_machine shares them with the Lynx 48K / 96K):
 // this module takes the Z80 bus and the 6845 outputs and gives the data bus, /INT and the 6845 chip
-// select. The cursor interrupt is stretched by a synchronous shift register (Kyp set it
-// asynchronously on CURSOR, a combinational signal). No video_128k: lynx_video_hdmi reads the video
-// RAM itself. Video RAM: the CPU sees 64 KiB, red 0000-3FFF, blue 4000-7FFF, green 8000-BFFF, alt
-// green C000-FFFF (Kyp's video_128k plane order); lynx_machine spreads it over three block RAMs.
+// select. The cursor interrupt lasts 40 us as on the board (Kyp held it 8 CPU cycles after CURSOR,
+// about 1.3 us, set asynchronously by CURSOR, a combinational signal). No video_128k:
+// lynx_video_hdmi reads the video RAM itself. Video RAM: the CPU sees 64 KiB, red 0000-3FFF, blue
+// 4000-7FFF, green 8000-BFFF, alt green C000-FFFF (Kyp's video_128k plane order); lynx_machine
+// spreads it over three block RAMs.
 //-------------------------------------------------------------------------------------------------
 module lynx_128k
 //-------------------------------------------------------------------------------------------------
@@ -81,16 +82,31 @@ module lynx_128k
 );
 //--- cpu -----------------------------------------------------------------------------------------
 
-	localparam IW = 8;
+	// /INT on the 128K board (Camputers 128K circuit diagram, sheet 5): CURSOR triggers a 4538
+	// monostable (IC37: rising edge on pin 12, retriggerable, R65 39K and C42 1 nF, "40 us +/- 8 us
+	// duration") and a 7406 pulls /INT low while it runs. The BREAK key pulls the same line directly.
+	// The ROM relies on it: its interrupt routine (3F03h) waits about 540 us and takes an /INT still
+	// low for BREAK. 240 CPU cycles are 40 us at 6 MHz; counted in CPU cycles, so that a program sees
+	// the same length with the tape turbo.
+	localparam [7:0] INT_CYCLES = 8'd240;
 
-	// CURSOR holds the interrupt, then IW more CPU cycles
-	reg[IW-1:0] irqs = {IW{1'b0}};
-	always @(posedge clock)
-		if(!reset) irqs <= {IW{1'b0}};
-		else if(cursor) irqs <= {IW{1'b1}};
-		else if(ne6M0) irqs <= { irqs[IW-2:0], 1'b0 };
+	reg      cur0 = 1'b0, cur1 = 1'b0, cursorInt = 1'b0;
+	reg[7:0] intCount = 8'd0;
+	always @(posedge clock) begin
+		cur0 <= cursor;
+		cur1 <= cur0;
+		if(!reset) cursorInt <= 1'b0;
+		else if(cur0 && !cur1) begin
+			cursorInt <= 1'b1;
+			intCount  <= INT_CYCLES - 1'd1;
+		end
+		else if(ne6M0) begin
+			intCount <= intCount - 1'd1;
+			if(intCount == 8'd0) cursorInt <= 1'b0;
+		end
+	end
 
-	assign irq = ~(irqs[IW-1] | brk);
+	assign irq = ~(cursorInt | brk);
 
 //--- crtc ----------------------------------------------------------------------------------------
 

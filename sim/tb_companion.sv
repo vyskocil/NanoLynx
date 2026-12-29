@@ -21,7 +21,7 @@ module tb_companion;
     );
 
     wire [1:0] sys_reset, model;
-    wire paused, cas_off, tape_normal, tape_audio, rewind, wide, kb_fr, swap;
+    wire paused, cas_off, int_stock, tape_normal, tape_audio, rewind, wide, kb_fr, swap;
     wire [1:0] v60, scan;
     wire       scan3;
     wire smooth;
@@ -29,7 +29,7 @@ module tb_companion;
         .clk(clk), .reset(reset), .data_strobe(sys_strobe), .data_start(start), .data_in(din),
         .data_out(sys_out), .sd_irq(1'b0), .sd_iack(), .int_out_n(), .buttons(2'b00),
         .system_reset(sys_reset), .paused(paused), .model(model), .cas_off(cas_off),
-        .tape_normal(tape_normal), .tape_audio(tape_audio), .tape_rewind(rewind), .video_mode(v60),
+        .int_stock(int_stock), .tape_normal(tape_normal), .tape_audio(tape_audio), .tape_rewind(rewind), .video_mode(v60),
         .video_wide(wide), .video_smooth(smooth), .video_scan(scan), .video_scan3(scan3), .azerty(kb_fr), .swap_joy(swap), .status_seen(), .config_seen()
     );
 
@@ -218,6 +218,12 @@ module tb_companion;
 
         send(1, 8'd4, "M", 8'd1, 2);           if (model !== 2'd1) begin errors = errors + 1; $display("FAIL model"); end
         send(1, 8'd4, "M", 8'd3, 2);           if (model !== 2'd3) begin errors = errors + 1; $display("FAIL model 128K"); end
+        if (cas_off !== 1'b1) begin errors = errors + 1; $display("FAIL CAS blanking: default is not Off"); end
+        send(1, 8'd4, "B", 8'd0, 2);           if (cas_off !== 1'b0) begin errors = errors + 1; $display("FAIL CAS blanking On"); end
+        send(1, 8'd4, "B", 8'd1, 2);           if (cas_off !== 1'b1) begin errors = errors + 1; $display("FAIL CAS blanking Off"); end
+        if (int_stock !== 1'b0) begin errors = errors + 1; $display("FAIL interrupts: default is not the fix"); end
+        send(1, 8'd4, "N", 8'd1, 2);           if (int_stock !== 1'b1) begin errors = errors + 1; $display("FAIL interrupts Original"); end
+        send(1, 8'd4, "N", 8'd0, 2);           if (int_stock !== 1'b0) begin errors = errors + 1; $display("FAIL interrupts SPlynx fix"); end
         send(1, 8'd4, "V", 8'd1, 2);           if (v60 != 2'd1) begin errors = errors + 1; $display("FAIL 60 Hz"); end
         send(1, 8'd4, "V", 8'd2, 2);           if (v60 != 2'd2) begin errors = errors + 1; $display("FAIL 50 Hz std"); end
         send(1, 8'd4, "V", 8'd3, 2);           if (v60 != 2'd3) begin errors = errors + 1; $display("FAIL 50 Hz locked"); end

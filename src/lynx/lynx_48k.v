@@ -20,6 +20,7 @@ module lynx_48k
 	input  wire       casM,  // 0: off, 1: on
 	input  wire       dosM,  // 1: disk interface (WD1793 at 50h-58h, LynxDOS ROM at E000h); MAME's lynx48k has none
 	input  wire       brk,   // ESC held: /INT (MAME brk_key)
+	input  wire       ackIo, // 1: stock board, an interrupt acknowledge acts as a port write; 0: SPlynx fix
 
 	input  wire       clock, // 48 MHz
 	input  wire       pe04M, // CPU clock enable (the port registers move with it)
@@ -88,6 +89,32 @@ module lynx_48k
 	assign irq = ~(cursor | brk);
 	assign crtcCs = !(!iorq && (!wr || !rd) && a[7] && !a[6] && a[2] && a[1]);   // reads too (MAME: 86h status, 87h register)
 
+//--- interrupt acknowledge -----------------------------------------------------------------------
+// On the stock 48K / 96K board nothing gates /IORQ with /M1, and the port decoders take "not a read"
+// for a write: IC47 (LS138) has /RD on its C input and never sees /WR, IC74 (LS02) clocks the bank
+// latch IC54 with /IORQ and IC63 (LS30, A0-A6 all 1) alone. An interrupt acknowledge (/M1 and /IORQ
+// low, /RD and /WR high) is then a write to the port that the low byte of PC happens to give:
+//   x1111111 (7Fh, FFh) bank latch      10xxx00x (80h) video / motor latch
+//   10xxx10x (84h) DAC                  10xxx01x (82h) UART, not in this core
+//   10xxx11x (86h) selects the 6845, but with its R/W high: a read, nothing changes
+// Read on the Camputers 48K / 96K circuit diagram and on Andy Lewis's v3 PCB one, which agree.
+// The SPlynx conversion feeds IC47 and IC74 with /IORQ gated by /M1: no write (ackIo = 0, and what
+// this core always did, since its write decodes need /WR).
+// Assumed: the byte latched is FFh. IC69 (LS245) drives the data bus from the Z80's own pins, which
+// nobody drives during the acknowledge, and an open LS input reads high. Not modelled: port 84h d7
+// (single step NMI, IC53), which /M1 holds cleared until the very edge that would set it.
+// One pulse as /IORQ falls, when the LS02 / LS04 outputs clock the latches; PC is still on the bus.
+
+	reg ack = 1'b0, ackD = 1'b0;
+	always @(posedge clock) begin
+		ack  <= ackIo && !iorq && !m1;
+		ackD <= ack;
+	end
+	wire ackWr = ack && !ackD;
+	wire ack7F = ackWr && a[6:0] == 7'h7F;
+	wire ack80 = ackWr && a[7] && !a[6] && !a[2] && !a[1];
+	wire ack84 = ackWr && a[7] && !a[6] &&  a[2] && !a[1];
+
 //--- io ------------------------------------------------------------------------------------------
 
 	reg[4:0] reg58;
@@ -96,15 +123,15 @@ module lynx_48k
 
 	reg[7:0] reg7F;
 	wire wr7F = !iorq && !wr && a[13] && a[6:0] == 7'h7F;
-	always @(posedge clock, negedge reset) if(!reset) reg7F <= 1'd0; else if(pe04M) if(wr7F) reg7F <= q;
+	always @(posedge clock, negedge reset) if(!reset) reg7F <= 1'd0; else if(ack7F) reg7F <= 8'hFF; else if(pe04M) if(wr7F) reg7F <= q;
 
 	reg[5:1] reg80;
 	wire wr80 = !iorq && !wr && a[7] && !a[6] && !a[2] && !a[1];
-	always @(posedge clock, negedge reset) if(!reset) reg80 <= 1'd0; else if(pe04M) if(wr80) reg80 <= q[5:1];
+	always @(posedge clock, negedge reset) if(!reset) reg80 <= 1'd0; else if(ack80) reg80 <= 5'h1F; else if(pe04M) if(wr80) reg80 <= q[5:1];
 
 	reg[5:0] reg84;
 	wire wr84 = !iorq && !wr && a[7] && !a[6] &&  a[2] && !a[1];
-	always @(posedge clock) if(pe04M) if(wr84) reg84 <= q[5:0];
+	always @(posedge clock) if(ack84) reg84 <= 6'h3F; else if(pe04M) if(wr84) reg84 <= q[5:0];
 
 	assign motor = reg80[1];
 

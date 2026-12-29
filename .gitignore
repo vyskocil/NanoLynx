@@ -13,6 +13,8 @@ sim/out/
 *.wav
 *.ldf
 *.tzx
+!software/inttest/INTTEST.TAP
+!software/curdemo/CURDEMO.TAP
 
 # Python and OS metadata
 __pycache__/

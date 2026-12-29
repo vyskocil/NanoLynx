@@ -143,7 +143,7 @@ module nanolynx_top (
     end
 
     wire [1:0] cfg_system_reset;
-    wire       cfg_paused, cfg_cas_off, cfg_tape_normal, cfg_tape_audio, cfg_tape_rewind;
+    wire       cfg_paused, cfg_cas_off, cfg_int_stock, cfg_tape_normal, cfg_tape_audio, cfg_tape_rewind;
     wire [1:0] cfg_video_mode, cfg_video_scan;
     wire       cfg_video_wide, cfg_video_smooth, cfg_video_scan3, cfg_azerty, cfg_swap_joy, cfg_tape_info;
     wire [1:0] cfg_model;
@@ -164,6 +164,7 @@ module nanolynx_top (
         .paused(cfg_paused),
         .model(cfg_model),
         .cas_off(cfg_cas_off),
+        .int_stock(cfg_int_stock),
         .tape_normal(cfg_tape_normal),
         .tape_audio(cfg_tape_audio),
         .tape_rewind(cfg_tape_rewind),
@@ -378,8 +379,8 @@ module nanolynx_top (
     );
 
     //=== Lynx reset and settings ================================================================
-    // Model and CAS blanking are taken at reset (the menu applies them with
-    // a reset, as Lynx48_MiSTer's "Apply and reset").
+    // The model is taken at reset (the menu applies it with a reset, as Lynx48_MiSTer's
+    // "Apply and reset"). CAS blanking only changes what is displayed: taken at once.
 
     // a Lynx 128K needs a ROM image with its pages (96 KiB lynx_boot.rom)
     wire no_128k_rom = (cfg_model == 2'd3) && !rom_has_128k;
@@ -390,10 +391,10 @@ module nanolynx_top (
     reg [1:0]  model = 2'd0;
     reg        casM = 1'b1;
     always @(posedge clk_sys) begin
+        casM <= !cfg_cas_off;
         if (lynx_reset_req) begin
             lynx_reset_count <= 15'h7fff;
             model <= cfg_model;
-            casM <= !cfg_cas_off;
         end else if (lynx_reset_count != 15'd0)
             lynx_reset_count <= lynx_reset_count - 15'd1;
     end
@@ -576,6 +577,7 @@ module nanolynx_top (
         .reset       (lynx_reset),
         .model       (model),
         .casM        (casM),
+        .ackIo       (cfg_int_stock),
         .turbo       (turbo),
         .pause       (cfg_paused),
         .rom_rd      (mem_rom_rd),

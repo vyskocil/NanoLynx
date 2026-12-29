@@ -47,9 +47,13 @@
         <listentry label="96K Scorpion" value="2"/>
         <listentry label="Lynx 128K" value="3"/>
       </list>
-      <list label="CAS blanking:" id="B" default="1" action="save_reset">
+      <list label="CAS blanking:" id="B" default="1" action="save">
         <listentry label="On" value="0"/>
         <listentry label="Off" value="1"/>
+      </list>
+      <list label="Interrupts:" id="N" default="0" action="save">
+        <listentry label="SPlynx fix" value="0"/>
+        <listentry label="Original" value="1"/>
       </list>
       <list label="Tape speed:" id="T" default="0" action="save">
         <listentry label="4x" value="0"/>

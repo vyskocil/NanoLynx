@@ -22,6 +22,7 @@ module lynx_companion_sysctrl (
     output reg        paused,         // P  Execution: Running / Paused
     output reg  [1:0] model,          // M  48K / 96K / 96K Scorpion / 128K
     output reg        cas_off,        // B  CAS blanking On / Off (default Off)
+    output reg        int_stock,      // N  Interrupts SPlynx fix / Original (48K, 96K)
     output reg        tape_normal,    // T  Tape speed 4x / Normal
     output reg        tape_audio,     // A  Tape audio Off / On
     output reg        tape_rewind,    // W  Rewind tape (button)
@@ -64,6 +65,7 @@ module lynx_companion_sysctrl (
             paused <= 1'b0;
             model <= 2'd0;
             cas_off <= 1'b1;      // Off: On shows colour fringes on white text while the ROM writes
+            int_stock <= 1'b0;
             tape_normal <= 1'b0;
             tape_audio <= 1'b0;
             tape_rewind <= 1'b0;
@@ -113,6 +115,7 @@ module lynx_companion_sysctrl (
                                     "P": paused <= data_in[0];
                                     "M": model <= data_in[1:0];
                                     "B": cas_off <= data_in[0];
+                                    "N": int_stock <= data_in[0];
                                     "T": tape_normal <= data_in[0];
                                     "A": tape_audio <= data_in[0];
                                     "W": tape_rewind <= data_in[0];

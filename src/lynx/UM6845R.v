@@ -254,8 +254,11 @@ always @(posedge CLOCK) begin
 	if(~nRESET) begin
 		cursor_line <= 0;
 	end
-	else if (CLKEN) begin
-		if (line == R10_cursor_start)
+	// NanoLynx: lines R10 to R11 included, as a real 6845. The CPC core set and cleared this inside
+	// the line, one character late: R10 = R11 (what the Lynx ROM uses) gave every line of the row,
+	// so four /INT requests a frame instead of one.
+	else if (CLKEN & line_new) begin
+		if (line_next == R10_cursor_start)
 			cursor_line <= 1;
 		else if (line == R11_cursor_end)
 			cursor_line <= 0;
