@@ -104,7 +104,7 @@ module nanolynx_top (
     wire       mcu_sys_strobe, mcu_hid_strobe, mcu_osd_strobe, mcu_sdc_strobe, mcu_link_strobe;
     wire       mcu_start;
     wire [7:0] mcu_data;
-    wire [7:0] companion_sys_data, companion_hid_data, companion_sd_data;
+    wire [7:0] companion_sys_data, companion_hid_data, companion_sd_data, link_data;
     wire       companion_miso;
     wire       companion_sd_irq, companion_sd_iack;
 
@@ -125,7 +125,7 @@ module nanolynx_top (
         .mcu_hid_din(companion_hid_data),
         .mcu_osd_din(8'h00),
         .mcu_sdc_din(companion_sd_data),
-        .mcu_link_din(8'h00),
+        .mcu_link_din(link_data),
         .mcu_dout(mcu_data)
     );
     assign spi_dir = companion_miso;
@@ -568,7 +568,8 @@ module nanolynx_top (
     wire [14:0] vid_a4;
     wire        vid_m128;
     wire [19:0] vid_regs;
-    wire [1:0]  vid_off;
+    wire [1:0]  vid_off, video_off;
+    wire        shot_hold;             // a screenshot is being read: the Lynx waits
     wire [7:0]  vid_q2, vid_q3, vid_q4;
     wire [5:0] sound;
 
@@ -579,7 +580,7 @@ module nanolynx_top (
         .casM        (casM),
         .ackIo       (cfg_int_stock),
         .turbo       (turbo),
-        .pause       (cfg_paused),
+        .pause       (cfg_paused || shot_hold),
         .rom_rd      (mem_rom_rd),
         .rom_addr    (mem_rom_addr),
         .ram_rd      (mem_ram_rd),
@@ -711,6 +712,38 @@ module nanolynx_top (
     wire [23:0] crt_q;
     wire [9:0]  osd_crt_addr;
 
+    // screenshots, between lynx_screenshot and lynx_video_hdmi
+    wire        frame_t, frame_128k, shot_t, shot_done;
+    wire [13:0] frame_ma, shot_ma;
+    wire [19:0] frame_regs;
+    wire [1:0]  shot_ra;
+    wire [2:0]  shot_raddr;
+    wire [23:0] shot_q;
+
+    lynx_screenshot screenshot (
+        .clk        (clk_sys),
+        .reset      (sys_reset),
+        .data_strobe(mcu_link_strobe),
+        .data_start (mcu_start),
+        .data_in    (mcu_data),
+        .data_out   (link_data),
+        .hold       (shot_hold),
+        .lynx_de    (vid_de),
+        .lynx_off   (vid_off),
+        .menu       ({cfg_video_wide, cfg_video_smooth, cfg_video_scan3, cfg_video_scan}),
+        .video_off  (video_off),
+        .frame_t    (frame_t),
+        .frame_ma   (frame_ma),
+        .frame_regs (frame_regs),
+        .frame_m128 (frame_128k),
+        .shot_t     (shot_t),
+        .shot_ma    (shot_ma),
+        .shot_ra    (shot_ra),
+        .shot_done  (shot_done),
+        .shot_raddr (shot_raddr),
+        .shot_q     (shot_q)
+    );
+
     lynx_video_hdmi video (
         .clk_sys   (clk_sys),
         .lynx_de   (vid_de),
@@ -718,7 +751,7 @@ module nanolynx_top (
         .lynx_ma   (vid_ma),
         .lynx_regs (vid_regs),
         .lynx_altg (vid_altg),
-        .lynx_off  (vid_off),
+        .lynx_off  (video_off),
         .clk_hdmi  (clk_hdmi),
         .reset     (hdmi_reset),
         .video_mode(video_mode),
@@ -746,7 +779,17 @@ module nanolynx_top (
         .crt_m128  (crt_m128),
         .crt_bank  (crt_bank),
         .crt_raddr (crt_raddr),
-        .crt_q     (crt_q)
+        .crt_q     (crt_q),
+        .frame_t   (frame_t),
+        .frame_ma  (frame_ma),
+        .frame_regs(frame_regs),
+        .frame_128k(frame_128k),
+        .shot_t    (shot_t),
+        .shot_ma   (shot_ma),
+        .shot_ra   (shot_ra),
+        .shot_done (shot_done),
+        .shot_raddr(shot_raddr),
+        .shot_q    (shot_q)
     );
 
     lynx_scart scart (
@@ -853,6 +896,6 @@ module nanolynx_top (
     assign leds_n[4] = ~fdc_busy;
     assign leds_n[5] = ~rom_failed;
 
-    wire unused = &{1'b0, mcu_link_strobe, companion_config_seen, rom_missing, ce_pix, lynx_hblank, lynx_vblank};
+    wire unused = &{1'b0, companion_config_seen, rom_missing, ce_pix, lynx_hblank, lynx_vblank};
 
 endmodule

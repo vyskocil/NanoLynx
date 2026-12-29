@@ -37,6 +37,7 @@ LINK = TOOLS / "nanolynx_link.py"
 BL616 = TOOLS / "nanolynx_bl616.py"
 SETTINGS = Path(os.environ.get("APPDATA", Path.home())) / (
     "NanoLynx Assistant.json" if os.name == "nt" else ".nanolynx_assistant.json")
+SCREENSHOT_FOLDER = Path.home() / "Pictures" / "NanoLynx"       # as nanolynx_link.py
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 OPTION_FILE = Path(tempfile.gettempdir()) / "nanolynx_keyboard_options.json"
 
@@ -63,6 +64,8 @@ FRENCH = {
         "Pour les jeux, « Touches par position » ne traduit plus rien : chaque touche appuie sur la "
         "touche du Lynx placée au même endroit sur un clavier QWERTY, et Shift passe tel quel.\n\n"
         "F6 rend le clavier à l'ordinateur, F12 ouvre le menu de NanoLynx, F10 réinitialise le Lynx. "
+        "F11 enregistre l'écran du Lynx en PNG dans le dossier ci-dessous ; le Lynx est en pause pendant "
+        "le transfert. "
         "Sur Mac, Terminal ou Python doit être autorisé dans Confidentialité et sécurité > "
         "Surveillance de l'entrée et Accessibilité."
     ),
@@ -75,6 +78,9 @@ FRENCH = {
     "Start the keyboard": "Activer le clavier",
     "Stop the keyboard": "Arrêter le clavier",
     "Show what each key gives": "Afficher ce que donne chaque touche",
+    "Screenshot folder (F11):": "Dossier des captures (F11) :",
+    "Scanlines and smoothing of the F12 menu in the screenshots":
+        "Scanlines et lissage du menu F12 dans les captures",
     "Card in this computer": "Carte dans l'ordinateur",
     "card_help": (
         "À faire à la première installation : sans la ROM du Lynx sur la microSD, NanoLynx ne démarre pas.\n"
@@ -187,6 +193,7 @@ ENGLISH = {
         "For games, \"Keys by position\" translates nothing: each key presses the Lynx key at the "
         "same place on a QWERTY keyboard, and Shift passes as it is.\n\n"
         "F6 gives the keyboard back to the computer, F12 opens the NanoLynx menu, F10 resets the Lynx. "
+        "F11 saves the Lynx screen as PNG in the folder below; the Lynx is paused during the transfer. "
         "On a Mac, Terminal or Python must be allowed under Privacy & Security > Input Monitoring "
         "and Accessibility."
     ),
@@ -254,6 +261,11 @@ class Assistant(tk.Tk):
         self.capitals_first.trace_add("write", self._options_changed)
         self.positional = tk.BooleanVar(value=self.settings.get("positional", False))
         self.positional.trace_add("write", self._options_changed)
+        self.screenshot_folder = tk.StringVar(
+            value=self.settings.get("screenshot_folder") or str(SCREENSHOT_FOLDER))
+        self.screenshot_folder.trace_add("write", self._options_changed)
+        self.screenshot_effects = tk.BooleanVar(value=self.settings.get("screenshot_effects", True))
+        self.screenshot_effects.trace_add("write", self._options_changed)
         default_rom = REPOSITORY.parent / "Lynx48_MiSTer" / "roms" / "boot.rom"
         self.card = tk.StringVar(value=self.settings.get("card", ""))
         self.rom = tk.StringVar(value=self.settings.get(
@@ -298,6 +310,8 @@ class Assistant(tk.Tk):
         values = {"language": language, "port": self.port_value(),
                   "digits_first": self.digits_first.get(), "capitals_first": self.capitals_first.get(),
                   "positional": self.positional.get(),
+                  "screenshot_folder": self.screenshot_folder.get().strip(),
+                  "screenshot_effects": self.screenshot_effects.get(),
                   "card": self.card.get(),
                   "rom": self.rom.get(), "blank_disks": self.blank_disks.get(),
                   "bitstream": self.bitstream.get(),
@@ -404,6 +418,12 @@ class Assistant(tk.Tk):
         self._text(ttk.Checkbutton(parent, variable=self.positional),
                    "Keys by position, no translation (for games)").pack(anchor="w", pady=4)
         self._grey_translation()
+        folder = ttk.Frame(parent)
+        folder.pack(fill="x", pady=4)
+        folder.columnconfigure(1, weight=1)
+        self._path_row(folder, 0, "Screenshot folder (F11):", self.screenshot_folder, self._browse_screenshots)
+        self._text(ttk.Checkbutton(parent, variable=self.screenshot_effects),
+                   "Scanlines and smoothing of the F12 menu in the screenshots").pack(anchor="w", pady=4)
         buttons = ttk.Frame(parent)
         buttons.pack(anchor="w", pady=6)
         self.start_button = self._text(ttk.Button(buttons, command=self.start_keyboard), "Start the keyboard")
@@ -496,6 +516,11 @@ class Assistant(tk.Tk):
         folder = filedialog.askdirectory(initialdir=self.card.get() or "/Volumes")
         if folder:
             self.card.set(folder)
+
+    def _browse_screenshots(self) -> None:
+        folder = filedialog.askdirectory(initialdir=self._screenshot_folder())
+        if folder:
+            self.screenshot_folder.set(folder)
 
     def _browse_rom(self) -> None:
         name = filedialog.askopenfilename(filetypes=[("ROM", "*.rom *.bin"), (self.t("All files"), "*")])
@@ -673,7 +698,8 @@ class Assistant(tk.Tk):
         self.stop_file.unlink(missing_ok=True)
         self._write_options()
         command = self.link_command("keyboard", "--stop-file", str(self.stop_file),
-                                    "--option-file", str(OPTION_FILE), *self._keyboard_options())
+                                    "--option-file", str(OPTION_FILE),
+                                    *self._screenshot_options(), *self._keyboard_options())
         try:
             self.keyboard = self._spawn(command)
         except OSError as error:
@@ -695,11 +721,20 @@ class Assistant(tk.Tk):
             options.append("--positional")
         return options
 
+    def _screenshot_options(self) -> list[str]:
+        return ["--screenshot-folder", self._screenshot_folder(),
+                *([] if self.screenshot_effects.get() else ["--plain"])]
+
+    def _screenshot_folder(self) -> str:
+        return self.screenshot_folder.get().strip() or str(SCREENSHOT_FOLDER)
+
     def _write_options(self) -> None:
         try:
             OPTION_FILE.write_text(json.dumps({"digits_first": self.digits_first.get(),
                                                "capitals_first": self.capitals_first.get(),
-                                               "positional": self.positional.get()}),
+                                               "positional": self.positional.get(),
+                                               "screenshot_folder": self._screenshot_folder(),
+                                               "screenshot_effects": self.screenshot_effects.get()}),
                                    encoding="utf-8")
         except OSError as error:
             self._append(f"{error}\n")

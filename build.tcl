@@ -18,6 +18,7 @@ add_file src/lynx_sd_arbiter.sv
 add_file src/lynx_disk_bridge.sv
 add_file src/lynx_video_hdmi.sv
 add_file src/lynx_scart.sv
+add_file src/lynx_screenshot.sv
 add_file src/lynx_boot_status.sv
 add_file src/lynx_tape_info.sv
 add_file src/lynx_text_line.sv

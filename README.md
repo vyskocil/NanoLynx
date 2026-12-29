@@ -2,6 +2,11 @@
 
 Camputers Lynx 48K / 96K / 128K sur Sipeed Tang Nano 20K.
 
+<p>
+  <img src="images/lynx-screenshot.png" width="49%" alt="Lynx BASIC, EXT CIRCLE">
+  <img src="images/pengo-screenshot.png" width="49%" alt="Pengo, Gary Howland">
+</p>
+
 ## Français
 
 NanoLynx transforme une Tang Nano 20K en Camputers Lynx, l'ordinateur britannique à Z80 de 1983.
@@ -357,11 +362,26 @@ python3 tools/nanolynx_assistant.pyw
   Quand le BL616 écrit sur une microSD lente (un réglage du menu enregistré, par exemple), il peut ne
   plus répondre pendant quelques secondes : le clavier attend jusqu'à 30 s au lieu de s'arrêter, et
   les touches arrivent ensuite, comme celles du clavier USB.
+- **Capture d'écran** : clavier actif, F11 enregistre l'écran du Lynx en PNG, comme sur NanoQL : un
+  fichier par appui, `NanoLynx-date-heure-….png`, dans `Images/NanoLynx` (`Pictures/NanoLynx`) ou le
+  dossier choisi dans l'onglet *Clavier*. F11 n'arrive jamais au Lynx. L'image vient de la mémoire vidéo du
+  Lynx, en 48K, 96K et 128K, telle que le HDMI l'affiche, sans le menu F12 ni la ligne
+  cassette : 864 x 704, ou 1024 x 704 en *Aspect: Wide* (944 x 720 et 1024 x 720 avec les scanlines
+  *x3 cropped*). Elle porte les scanlines et le lissage (*Smoothing*) choisis dans le menu F12, sauf si l'on
+  décoche *Scanlines et lissage du menu F12 dans les captures*. Le
+  Lynx et son clavier sont en pause pendant le transfert, pour que l'image soit d'un seul instant ; il
+  repart seul après 2 s si l'ordinateur disparaît. Il faut un bitstream NanoLynx qui contient
+  `src/lynx_screenshot.sv` : avec un plus ancien, l'Assistant le dit et le Lynx continue. Sur Mac, si F11
+  montre le bureau, retirez ce raccourci dans *Réglages Système › Clavier › Raccourcis clavier › Mission
+  Control*.
 
 En ligne de commande, `tools/nanolynx_link.py` fait la même chose (`keyboard`, `keymap`, `lynx-put`,
-`sd-put --card-folder`, `sd-list`, `fpga`, `fpga-flash`) ; `python3 tools/nanolynx_link.py keymap` affiche ce que donne
+`sd-put --card-folder`, `sd-list`, `fpga`, `fpga-flash`, `screenshot`) ; `python3 tools/nanolynx_link.py keymap` affiche ce que donne
 chaque touche, et `--positional` (avec `keyboard` ou `keymap`) choisit les touches par position. `tools/test_nanolynx_keyboard.py` vérifie la traduction sans carte. Pour le BL616 : `tools/nanolynx_bl616.py`
-(`check`, `flash`), vérifié sans carte par `tools/test_nanolynx_bl616.py`.
+(`check`, `flash`), vérifié sans carte par `tools/test_nanolynx_bl616.py`. `screenshot [dossier]` enregistre une capture
+sans activer le clavier : `--native` donne les pixels du Lynx (256 x 256, ou 512 x 256 en 128K) et
+`--plain` une image sans scanlines ni lissage ; `tools/test_nanolynx_screenshot.py` vérifie les captures sans
+carte.
 
 Le clavier distant de NanoQL Assistant marche aussi, mais il envoie des caractères préparés pour le QL :
 NanoLynx les retrouve (signes `!"#$%&'()*+,-./:;<=>?@[]^_`), mais la rangée du haut y garde les
@@ -507,7 +527,7 @@ habitudes de l'ordinateur. Sous Windows avec un clavier français, il faut lui i
 | `src/lynx/lynx_machine.sv` | dérivé de `lynx_core.sv` de Lynx48_MiSTer (Z80 et 6845 partagés, mémoire externe, pause) |
 | `src/hdmi/`, `src/sdram/sdram.v`, `src/gowin_*`, `src/companion/vendor/`, `src/ws2812_status.sv`, `src/NanoLynx.cst` | NanoQL (MiSTeryNano, hdl-util/hdmi ; `hdmi.sv` : longueur de ligne variable, `tmds_channel.sv` : deux étages) |
 | `src/companion/lynx_companion_sysctrl.sv`, `lynx_companion_osd.sv`, `src/lynx_boot_status.sv`, `src/lynx_rom_loader.sv`, `src/lynx_sd_arbiter.sv`, `src/lynx_hdmi.sv` | adaptés de NanoQL |
-| `src/lynx_sdram.sv`, `src/lynx_tape_sd.sv`, `src/lynx_video_hdmi.sv`, `src/companion/lynx_companion_hid.sv`, `src/nanolynx_top.sv` | nouveaux |
+| `src/lynx_sdram.sv`, `src/lynx_tape_sd.sv`, `src/lynx_video_hdmi.sv`, `src/lynx_screenshot.sv`, `src/companion/lynx_companion_hid.sv`, `src/nanolynx_top.sv` | nouveaux |
 
 ### Simulation
 
@@ -537,6 +557,14 @@ sh sim/run_tape_info.sh
 ```bash
 sh sim/run_disk.sh
 ```
+
+```bash
+PYTHON=~/venv/bin/python sh sim/run_screenshot.sh
+```
+
+`run_screenshot.sh` fait lire l'écran du Lynx simulé par le vrai code de `tools/nanolynx_link.py`, à
+travers le SPI du BL616, en 48K, 96K et 128K, avec et sans scanlines et lissage, et compare chaque image au HDMI
+point par point (`PYTHON` : un Python qui a pyserial).
 
 Les simulations des interruptions (`sim/run_int.sh`, `sim/run_int128.sh`) sont décrites dans
 [docs/INTERRUPTS.md](docs/INTERRUPTS.md#simulation).
@@ -938,12 +966,25 @@ python3 tools/nanolynx_assistant.pyw
   microSD (a menu setting being saved, for example), it may stop answering for a few seconds: the
   keyboard waits up to 30 s instead of stopping, and the keys arrive afterwards, as the USB
   keyboard's do.
+- **Screenshot**: with the keyboard started, F11 saves the Lynx screen as PNG, as on NanoQL: one file per
+  press, `NanoLynx-date-time-….png`, in `Pictures/NanoLynx` or the folder chosen in the *Keyboard* tab.
+  F11 never reaches the Lynx. The picture comes from the Lynx's video memory, on 48K, 96K and 128K, as
+  HDMI shows it, without the F12 menu or the tape line: 864 x 704, or 1024 x 704 with *Aspect: Wide*
+  (944 x 720 and 1024 x 720 with the *x3 cropped* scanlines). It has the scanlines and the *Smoothing*
+  chosen in the F12 menu, unless *Scanlines and smoothing of the F12 menu in the screenshots* is unticked. The Lynx and its keyboard are paused
+  during the transfer, so that the picture is of one moment; the Lynx goes on by itself after 2 s if the
+  computer disappears. This needs a NanoLynx bitstream with `src/lynx_screenshot.sv`: with an older one,
+  the Assistant says so and the Lynx goes on. On a Mac, if F11 shows the desktop, remove that shortcut in
+  *System Settings › Keyboard › Keyboard Shortcuts › Mission Control*.
 
 On the command line, `tools/nanolynx_link.py` does the same (`keyboard`, `keymap`, `lynx-put`,
-`sd-put --card-folder`, `sd-list`, `fpga`, `fpga-flash`); `python3 tools/nanolynx_link.py keymap` shows what each key gives,
+`sd-put --card-folder`, `sd-list`, `fpga`, `fpga-flash`, `screenshot`); `python3 tools/nanolynx_link.py keymap` shows what each key gives,
 and `--positional` (with `keyboard` or `keymap`) chooses keys by position.
 `tools/test_nanolynx_keyboard.py` checks the translation without a board. For the BL616:
 `tools/nanolynx_bl616.py` (`check`, `flash`), checked without a board by `tools/test_nanolynx_bl616.py`.
+`screenshot [folder]` saves a screenshot without starting the keyboard: `--native` gives the Lynx's own
+pixels (256 x 256, or 512 x 256 on the 128K) and `--plain` a picture without scanlines or smoothing;
+`tools/test_nanolynx_screenshot.py` checks the screenshots without a board.
 
 NanoQL Assistant's remote keyboard works too, but it sends characters prepared for the QL: NanoLynx
 recovers them (signs `!"#$%&'()*+,-./:;<=>?@[]^_`), but the number row keeps the computer's habits
@@ -1082,7 +1123,7 @@ there. On Windows with a French keyboard, it must be forced to `--ql-layout uk`.
 | `src/lynx/lynx_machine.sv` | derived from Lynx48_MiSTer's `lynx_core.sv` (shared Z80 and 6845, external memory, pause) |
 | `src/hdmi/`, `src/sdram/sdram.v`, `src/gowin_*`, `src/companion/vendor/`, `src/ws2812_status.sv`, `src/NanoLynx.cst` | NanoQL (MiSTeryNano, hdl-util/hdmi; `hdmi.sv`: variable line length, `tmds_channel.sv`: two stages) |
 | `src/companion/lynx_companion_sysctrl.sv`, `lynx_companion_osd.sv`, `src/lynx_boot_status.sv`, `src/lynx_rom_loader.sv`, `src/lynx_sd_arbiter.sv`, `src/lynx_hdmi.sv` | adapted from NanoQL |
-| `src/lynx_sdram.sv`, `src/lynx_tape_sd.sv`, `src/lynx_video_hdmi.sv`, `src/companion/lynx_companion_hid.sv`, `src/nanolynx_top.sv` | new |
+| `src/lynx_sdram.sv`, `src/lynx_tape_sd.sv`, `src/lynx_video_hdmi.sv`, `src/lynx_screenshot.sv`, `src/companion/lynx_companion_hid.sv`, `src/nanolynx_top.sv` | new |
 
 ### Simulation
 
@@ -1112,6 +1153,14 @@ sh sim/run_tape_info.sh
 ```bash
 sh sim/run_disk.sh
 ```
+
+```bash
+PYTHON=~/venv/bin/python sh sim/run_screenshot.sh
+```
+
+`run_screenshot.sh` has the real code of `tools/nanolynx_link.py` read the simulated Lynx's screen through
+the BL616's SPI, on 48K, 96K and 128K, with and without scanlines and smoothing, and compares each picture with HDMI
+point by point (`PYTHON`: a Python with pyserial).
 
 The interrupt simulations (`sim/run_int.sh`, `sim/run_int128.sh`) are described in
 [docs/INTERRUPTS.md](docs/INTERRUPTS.md#simulation-1).

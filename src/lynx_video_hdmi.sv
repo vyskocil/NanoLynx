@@ -83,6 +83,9 @@
 // / crt_ra / crt_r1 / crt_m128 / crt_bank held for the whole line) and reads
 // it back at 48 MHz during the next Lynx line.
 //
+// Screenshots (lynx_screenshot): between two SCART lines, the same reader takes 5 characters from
+// any 6845 address into shot_buf, with the colours, the alt green and the dark banks of the picture.
+//
 // SPDX-License-Identifier: GPL-3.0-or-later
 module lynx_video_hdmi (
     // Lynx side (48 MHz)
@@ -124,7 +127,19 @@ module lynx_video_hdmi (
     input  wire        crt_m128,
     input  wire        crt_bank,
     input  wire [6:0]  crt_raddr,    // { bank, character }, read one clk_sys later
-    output reg  [23:0] crt_q         // { red, green, blue } bytes
+    output reg  [23:0] crt_q,        // { red, green, blue } bytes
+
+    // screenshots (clk_sys): 6845 state at the last Lynx frame start, blocks of 5 characters
+    output wire        frame_t,      // toggles at each frame start
+    output wire [13:0] frame_ma,
+    output wire [19:0] frame_regs,
+    output wire        frame_128k,
+    input  wire        shot_t,       // toggles to ask for the block at shot_ma / shot_ra
+    input  wire [13:0] shot_ma,
+    input  wire [1:0]  shot_ra,
+    output reg         shot_done,    // = shot_t once the block is in the buffer
+    input  wire [2:0]  shot_raddr,   // character of the block
+    output wire [23:0] shot_q        // { red, green, blue } bytes, no clock
 );
 
     //--- Lynx frame start ------------------------------------------------------------------------
@@ -146,6 +161,11 @@ module lynx_video_hdmi (
             snap_t <= ~snap_t;
         end
     end
+
+    assign frame_t = snap_t;
+    assign frame_ma = snap_ma;
+    assign frame_regs = snap_regs;
+    assign frame_128k = snap_m128;
 
     // snap_* stay put for a whole Lynx frame after each toggle
     reg [2:0]  snap_s = 3'd0;
@@ -382,8 +402,19 @@ module lynx_video_hdmi (
     reg  [7:0]  c_r1 = 8'd0;
     reg         c_m128 = 1'b0, c_bank = 1'b0;
     wire        crt_req   = crt_s[2] != crt_s[1];
-    wire        crt_start = crt_pend && !crt_fetching && !fetching && !fetch_go &&
+    wire        port_free = !crt_fetching && !fetching && !fetch_go &&
                             ((x < FETCH_X - 11'd140) || (x > FETCH_X + 11'd2));
+    wire        crt_start = crt_pend && port_free;
+
+    // A screenshot block goes when no SCART line waits. A SCART request during its 10 clocks takes
+    // c_* over: the block is then read again after the SCART line.
+    localparam [2:0] SHOT_LAST = 3'd4;        // 5 characters
+    reg  [2:0]  shot_s = 3'd0;
+    reg         shot_pend = 1'b0, shot_run = 1'b0, shot_bad = 1'b0;
+    wire        shot_start = shot_pend && !crt_pend && !crt_req && port_free;
+    wire        shot_end;                     // its last character is in shot_buf
+    wire        fetch_last = shot_run ? (ccount[3:0] == {SHOT_LAST, 1'b1}) : (ccount == 7'd127);
+    initial     shot_done = 1'b0;
 
     always @(posedge clk_hdmi) begin
         crt_s <= {crt_s[1:0], crt_t};
@@ -393,16 +424,28 @@ module lynx_video_hdmi (
             c_r1 <= crt_r1;
             c_m128 <= crt_m128;
             c_bank <= crt_bank;
+        end else if (shot_start) begin        // shot_ma / shot_ra: likewise
+            c_ma <= shot_ma;
+            c_ra <= {3'd0, shot_ra};
+            c_r1 <= 8'hff;
+            c_m128 <= new_m128;
         end
         crt_pend <= crt_req || (crt_pend && !crt_start);
-        if (crt_start) begin
+        if (crt_start || shot_start) begin
             crt_fetching <= 1'b1;
             ccount <= 7'd0;
+            shot_run <= shot_start;
         end else if (crt_fetching) begin
             ccount <= ccount + 7'd1;
-            if (ccount == 7'd127)
+            if (fetch_last)
                 crt_fetching <= 1'b0;
         end
+
+        shot_s <= {shot_s[1:0], shot_t};
+        shot_pend <= (shot_s[2] != shot_s[1]) || (shot_end && shot_bad) || (shot_pend && !shot_start);
+        shot_bad <= !shot_start && (shot_bad || (crt_req && crt_fetching));
+        if (shot_end && !shot_bad)
+            shot_done <= shot_s[2];
     end
 
     wire [5:0]  ccol      = ccount[6:1];
@@ -416,12 +459,17 @@ module lynx_video_hdmi (
     reg [5:0] t1_col, t2_col;
     reg       t1_in, t2_in;                   // character inside R1 (and the line buffer's width)
     reg       t1_c = 1'b0, t2_c = 1'b0;       // a SCART line
+    reg       t1_h = 1'b0, t2_h = 1'b0;       // a screenshot block, not a SCART line
     reg       t1_m, t2_m;                     // 128K layout
     reg       t1_s = 1'b0, t2_s = 1'b0;       // the second Lynx line (line_buf2)
     reg [7:0] red_t, blue_t, green_t;
     reg [23:0] line_buf [0:127];              // { red, green, blue } bytes, 2 x 64 characters
     reg [23:0] line_buf2 [0:127];             // the next Lynx line (all-lines scanlines)
     reg [23:0] crt_buf [0:127];               // the same for the SCART lines
+    // 5 of 8 words, read without a clock: distributed RAM, never a block RAM (none is left)
+    reg [23:0] shot_buf [0:7] /* synthesis syn_ramstyle = "distributed_ram" */;
+    assign     shot_q = shot_buf[shot_raddr];
+    assign     shot_end = (t2_v == 2'b11) && t2_h && (t2_col[2:0] == SHOT_LAST);
     reg       wr_bank;
 
     wire       p_m128 = crt_fetching ? c_m128 : m128;
@@ -445,6 +493,7 @@ module lynx_video_hdmi (
         end
         t1_v <= {fetching || crt_fetching, p_odd};
         t1_c <= crt_fetching;
+        t1_h <= crt_fetching && shot_run;
         t1_m <= p_m128;
         t1_col <= crt_fetching ? ccol : fcol;
         t1_s <= !crt_fetching && fsec;
@@ -452,6 +501,7 @@ module lynx_video_hdmi (
                               : (fsec ? fetch_ok2 : fetch_ok) && ({2'd0, fcol} < r1) && (m128 || !fcol[5]);
         t2_v <= t1_v;
         t2_c <= t1_c;
+        t2_h <= t1_h;
         t2_m <= t1_m;
         t2_col <= t1_col;
         t2_in <= t1_in;
@@ -477,7 +527,10 @@ module lynx_video_hdmi (
             line_buf2[{wr_bank, t2_col}] <= !t2_in ? 24'h000000 :
                                             t2_m ? {red_t, green_t, blue_t} :
                                             {off2_s[1] ? 8'h00 : vram_q2, green_t, blue_t};
-        if (t2_v == 2'b11 && t2_c)
+        if (t2_v == 2'b11 && t2_h)
+            shot_buf[t2_col[2:0]] <= t2_m ? {red_t, green_t, blue_t} :
+                                     {off2_s[1] ? 8'h00 : vram_q2, green_t, blue_t};
+        if (t2_v == 2'b11 && t2_c && !t2_h)
             crt_buf[{c_bank, t2_col}] <= !t2_in ? 24'h000000 :
                                          t2_m ? {red_t, green_t, blue_t} :
                                          {off2_s[1] ? 8'h00 : vram_q2, green_t, blue_t};

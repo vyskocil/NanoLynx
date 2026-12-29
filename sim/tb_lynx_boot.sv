@@ -472,7 +472,7 @@ module tb_lynx_boot;
     wire [2:0] tape_speed;
 
     lynx_machine lynx (
-        .clock(clk), .reset(lynx_reset), .model(model), .casM(1'b1), .ackIo(ackio), .turbo(turbo || tap_turbo), .pause(1'b0),
+        .clock(clk), .reset(lynx_reset), .model(model), .casM(1'b1), .ackIo(ackio), .turbo(turbo || tap_turbo), .pause(shot_hold),
         .rom_rd(mem_rom_rd), .rom_addr(mem_rom_addr), .ram_rd(mem_ram_rd), .ram_rd4(mem_ram_rd4), .ram_wr(mem_ram_wr),
         .ram_addr(mem_ram_addr), .ram_wdata(mem_wdata), .mem_q(mem_q), .wait_n(mem_wait_n),
         .row(row), .col(col), .esc(usb_mode ? hid_esc : !key[0][6]), .joy0(8'hff), .joy1(8'hff),
@@ -551,15 +551,118 @@ module tb_lynx_boot;
     wire hlocked;
     lynx_video_hdmi hdmi_video (
         .clk_sys(clk), .lynx_de(vid_de), .lynx_vsync(vs), .lynx_ma(vid_ma), .lynx_regs(vid_regs),
-        .lynx_altg(vid_altg), .lynx_off(vid_off), .clk_hdmi(clk_hdmi), .reset(sys_reset),
+        .lynx_altg(vid_altg), .lynx_off(video_off), .clk_hdmi(clk_hdmi), .reset(sys_reset),
         .video_mode(vmode_arg[1:0]), .video_wide(wide_arg[0]),
         .video_smooth(smooth_arg[0]), .video_scan(scan_arg[1:0]), .video_scan3(scan3_arg[0]), .vram_a2(vid_a2), .vram_q2(vid_q2),
         .vram_a3(vid_a3), .vram_q3(vid_q3), .vram_a4(vid_a4), .vram_q4(vid_q4), .lynx_m128(vid_m128),
         .line_width(hline_w), .locked(hlocked), .frame_m128(),
         .x(hx), .y(hy), .rgb(hrgb),
         .crt_t(crt_t), .crt_ma(crt_ma), .crt_ra(crt_ra), .crt_r1(crt_r1), .crt_m128(crt_m128),
-        .crt_bank(crt_bank), .crt_raddr(crt_raddr), .crt_q(crt_q)
+        .crt_bank(crt_bank), .crt_raddr(crt_raddr), .crt_q(crt_q),
+        .frame_t(frame_t), .frame_ma(frame_ma), .frame_regs(frame_regs), .frame_128k(frame_128k),
+        .shot_t(shot_t), .shot_ma(shot_ma), .shot_ra(shot_ra), .shot_done(shot_done),
+        .shot_raddr(shot_raddr), .shot_q(shot_q)
     );
+
+    //--- screenshots: +shot=N, from frame N on sim/screenshot.py runs tools/nanolynx_link.py against
+    //    this bench. sim/out/TAG_in and TAG_out are pipes: a length and a request of up to 17
+    //    bytes, sent over SPI to target 4 as the BL616 does, then its answer; length FEh waits 1 ms,
+    //    length 0 ends. As the Lynx goes on, the screen just read is written as TAG_shot.ppm (the
+    //    lines read for HDMI) and TAG_shot_hdmi.ppm (the 1280 x 720 picture). First the video RAM is
+    //    filled with noise; +shotma=HEX start address, +shotaltg=1 alt green, +shotoff=1|2 bank 2 / 3
+    //    dark all the time, +shotglitch=1 both dark from 0.2 ms before the first request on only.
+    wire        shot_hold, frame_t, frame_128k, shot_t, shot_done, link_strobe, link_start, spi_miso;
+    wire [1:0]  video_off, shot_ra;
+    wire [13:0] frame_ma, shot_ma;
+    wire [19:0] frame_regs;
+    wire [2:0]  shot_raddr;
+    wire [23:0] shot_q;
+    wire [7:0]  link_din, link_dout;
+    reg         spi_csn = 1'b1, spi_sclk = 1'b0, spi_mosi = 1'b0;
+    mcu_spi spi (
+        .clk(clk), .reset(sys_reset), .spi_io_ss(spi_csn), .spi_io_clk(spi_sclk), .spi_io_din(spi_mosi),
+        .spi_io_dout(spi_miso), .mcu_sys_strobe(), .mcu_hid_strobe(), .mcu_osd_strobe(), .mcu_sdc_strobe(),
+        .mcu_link_strobe(link_strobe), .mcu_start(link_start), .mcu_sys_din(8'h00), .mcu_hid_din(8'h00),
+        .mcu_osd_din(8'h00), .mcu_sdc_din(8'h00), .mcu_link_din(link_dout), .mcu_dout(link_din)
+    );
+    lynx_screenshot #(.HOLD_CLOCKS(4_800_000)) screenshot (       // 0.1 s here, 2 s on the board
+        .clk(clk), .reset(sys_reset), .data_strobe(link_strobe), .data_start(link_start), .data_in(link_din),
+        .data_out(link_dout), .hold(shot_hold), .lynx_de(vid_de), .lynx_off(vid_off), .video_off(video_off),
+        .menu({wide_arg[0], smooth_arg[0], scan3_arg[0], scan_arg[1:0]}), .frame_t(frame_t), .frame_ma(frame_ma), .frame_regs(frame_regs),
+        .frame_m128(frame_128k), .shot_t(shot_t), .shot_ma(shot_ma), .shot_ra(shot_ra), .shot_done(shot_done),
+        .shot_raddr(shot_raddr), .shot_q(shot_q)
+    );
+
+    integer shot_ma_arg, shot_altg_arg, shot_off_arg, shot_glitch_arg;
+    integer shot_arg, sfi, sfo, slen, si, sb, sfd, sx, sy, shot_again = 0;
+    reg [7:0] stx [0:16];
+    reg [7:0] srx;
+    reg [8*64-1:0] sname;
+    // 25 MHz, mode 1. The firmware makes one call per byte; the FPGA needs 0.1 us between two bytes
+    // to have its answer ready.
+    task spi_byte(input [7:0] value);
+        for (sb = 7; sb >= 0; sb = sb - 1) begin
+            spi_sclk = 1'b1; spi_mosi = value[sb]; #20;
+            spi_sclk = 1'b0; srx[sb] = spi_miso; #20;
+        end
+    endtask
+    initial if ($value$plusargs("shot=%d", shot_arg)) begin
+        wait (frame >= shot_arg);
+        for (si = 0; si < 16384; si = si + 1) begin
+            lynx.vram2.mem[si] = $urandom;
+            lynx.vram3.mem[si] = $urandom;
+        end
+        for (si = 0; si < 32768; si = si + 1) lynx.vram4.mem[si] = $urandom;
+        if ($value$plusargs("shotma=%h", shot_ma_arg)) begin
+            force lynx.crtc.R12_start_addr_h = shot_ma_arg[13:8];
+            force lynx.crtc.R13_start_addr_l = shot_ma_arg[7:0];
+        end
+        if ($value$plusargs("shotaltg=%d", shot_altg_arg)) force vid_altg = shot_altg_arg[0];
+        if ($value$plusargs("shotoff=%d", shot_off_arg)) force vid_off = shot_off_arg[1:0];
+        else force vid_off = 2'b00;
+        #20_000_000;
+        if ($value$plusargs("shotglitch=%d", shot_glitch_arg)) force vid_off = 2'b11;
+        #200_000;
+        $sformat(sname, "sim/out/%0s_in", tag);
+        sfi = $fopen(sname, "rb");
+        $sformat(sname, "sim/out/%0s_out", tag);
+        sfo = $fopen(sname, "wb");
+        slen = $fgetc(sfi);
+        while (slen > 0) begin
+            if (slen == 'hfe) #1_000_000;
+            else begin
+                for (si = 0; si < slen; si = si + 1) stx[si] = $fgetc(sfi);
+                spi_csn = 1'b0; #100;
+                spi_byte(8'd4); $fwrite(sfo, "%c", srx);
+                for (si = 0; si < slen; si = si + 1) begin #200; spi_byte(stx[si]); $fwrite(sfo, "%c", srx); end
+                #100; spi_csn = 1'b1;
+                $fflush(sfo);
+                #11_000;                            // far less than a USB round trip
+            end
+            slen = $fgetc(sfi);
+        end
+        $display("screenshots: %0d blocks read again after a SCART line, %0d fetch clashes", shot_again, s_clash);
+        $finish;
+    end
+    always @(posedge clk_hdmi) if (hdmi_video.shot_end && hdmi_video.shot_bad) shot_again = shot_again + 1;
+    always @(shot_hold) if (frame > 0)
+        $display("[%0t] Lynx %s, %0d CPU reads", $time, shot_hold ? "paused" : "running", cpu_reads);
+    always @(negedge shot_hold) if (frame > 0) begin
+        $sformat(sname, "sim/out/%0s_shot.ppm", tag);
+        sfd = $fopen(sname, "w");
+        $fwrite(sfd, "P3\n%0d 256\n1\n", vid_m128 ? 512 : 256);
+        for (sy = 0; sy < 256; sy = sy + 1)
+            for (sx = 0; sx < (vid_m128 ? 512 : 256); sx = sx + 1)
+                $fwrite(sfd, "%0d %0d %0d\n", fb[sy*512+sx][2], fb[sy*512+sx][1], fb[sy*512+sx][0]);
+        $fclose(sfd);
+        $sformat(sname, "sim/out/%0s_shot_hdmi.ppm", tag);
+        sfd = $fopen(sname, "w");
+        $fwrite(sfd, "P3\n1280 720\n255\n");
+        for (sy = 0; sy < 720; sy = sy + 1)
+            for (sx = 0; sx < 1280; sx = sx + 1)
+                $fwrite(sfd, "%0d %0d %0d\n", hframe[sx][sy][23:16], hframe[sx][sy][15:8], hframe[sx][sy][7:0]);
+        $fclose(sfd);
+    end
 
     //--- SCART output: the 15.6 kHz picture as the pins give it ---------------------------------
     wire        crt_t, crt_m128, crt_bank, scart_r, scart_g, scart_b, scart_csync_n, scart_audio;

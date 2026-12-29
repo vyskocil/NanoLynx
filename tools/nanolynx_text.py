@@ -102,8 +102,25 @@ FR = {
     "The bitstream data in {name} is damaged.": "Les données du bitstream de {name} sont abîmées.",
     "File not found: {name}": "Fichier introuvable : {name}",
     "macOS did not give the keyboard layout.": "macOS n'a pas donné la disposition du clavier.",
-    "NanoLynx keyboard active: F6 stops, F12 opens the NanoLynx menu, F10 resets the Lynx.":
-        "Clavier NanoLynx actif : F6 l'arrête, F12 ouvre le menu de NanoLynx, F10 réinitialise le Lynx.",
+    "NanoLynx keyboard active: F6 stops, F11 saves a screenshot, F12 opens the NanoLynx menu, "
+    "F10 resets the Lynx.":
+        "Clavier NanoLynx actif : F6 l'arrête, F11 enregistre une capture d'écran, F12 ouvre le menu de "
+        "NanoLynx, F10 réinitialise le Lynx.",
+    "Screenshot folder: {path}": "Dossier des captures : {path}",
+    "F11: screenshot, the Lynx and the keyboard wait...":
+        "F11 : capture d'écran, le Lynx et le clavier attendent...",
+    "Screenshot transfer": "Transfert de la capture",
+    "Screenshot saved: {path}": "Capture enregistrée : {path}",
+    "Screenshot failed: {error}": "Échec de la capture : {error}",
+    "This NanoLynx bitstream has no screenshots: write the latest NanoLynx.fs "
+    "with NanoLynx Assistant, FPGA tab.":
+        "Ce bitstream de NanoLynx ne fait pas de captures d'écran : écrivez le dernier NanoLynx.fs avec "
+        "l'Assistant NanoLynx, onglet FPGA.",
+    "The Lynx gives no picture: has it started?": "Le Lynx ne donne pas d'image : a-t-il démarré ?",
+    "The Lynx started again during the screenshot: try again.":
+        "Le Lynx est reparti pendant la capture : recommencez.",
+    "The screenshot could not be read completely: try again.":
+        "La capture n'a pas pu être lue en entier : recommencez.",
     "Number row: digits without Shift.": "Rangée du haut : chiffres sans Shift.",
     "Number row: as on this computer.": "Rangée du haut : comme sur cet ordinateur.",
     "Letters: capitals without Shift.": "Lettres : majuscules sans Shift.",

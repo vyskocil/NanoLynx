@@ -4,7 +4,8 @@
 NanoLynx runs the NanoQL BL616 firmware, whose USB serial link (NanoQL Link)
 carries key events to the FPGA, files to the microSD and bitstreams to the
 FPGA. This is the Lynx side of tools/nanoql_link.py of NanoQL, without what
-only the QL has (68000 debugger, QDOS, Microdrives, QL screen captures).
+only the QL has (68000 debugger, QDOS, Microdrives). Screenshots work as in
+NanoQL (F11, PNG files), but the picture is read from the Lynx's video memory.
 
 The remote keyboard reads the physical key and asks the computer's own layout
 (macOS or Windows) which character it gives, then sends that character the way
@@ -20,8 +21,9 @@ the Lynx types it:
 Each key goes as a raw USB usage (NanoQL Link's two-byte key request, HID
 command 5 in the FPGA), a sign as the US QWERTY key and Shift that type it.
 
-    python3 tools/nanolynx_link.py keyboard          F6 stops, F12 is the menu
+    python3 tools/nanolynx_link.py keyboard          F6 stops, F11 is a screenshot, F12 the menu
     python3 tools/nanolynx_link.py keymap            what each key will give
+    python3 tools/nanolynx_link.py screenshot [FOLDER]   the Lynx screen as a PNG file
     python3 tools/nanolynx_link.py fpga impl/pnr/NanoLynx.fs
     python3 tools/nanolynx_link.py fpga-flash impl/pnr/NanoLynx.fs --yes
     python3 tools/nanolynx_link.py lynx-put GAME.TAP WORK.LDF  to /Lynx/Tapes, /Lynx/Disks
@@ -49,6 +51,7 @@ import sys
 import time
 import zlib
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nanolynx_text import tr  # noqa: E402
@@ -107,6 +110,13 @@ CMD_FPGA_FLASH_BEGIN = 0xF3
 CMD_FPGA_FLASH_PROGRAM = 0xF4
 CMD_FPGA_FLASH_DIAGNOSTIC = 0xF6
 CMD_FPGA_JTAG_DIAGNOSTIC = 0xF7
+# answered by the FPGA itself (src/lynx_screenshot.sv)
+CMD_SHOT_INFO = 0x20
+CMD_SHOT_HOLD = 0x21
+CMD_SHOT_END = 0x22
+CMD_SHOT_READ = 0x23
+SHOT_BLOCK = 5              # characters read by one request
+SCREENSHOT_FOLDER = Path.home() / "Pictures" / "NanoLynx"
 
 GOWIN_BITSTREAM_MIN_SIZE = 256 * 1024
 GOWIN_BITSTREAM_MAX_SIZE = 2 * 1024 * 1024
@@ -216,6 +226,125 @@ def file_crc32(path: Path) -> int:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             checksum = zlib.crc32(block, checksum)
     return checksum & 0xFFFFFFFF
+
+
+# --- screenshots -------------------------------------------------------------
+
+class ScreenInfo(NamedTuple):
+    """The 6845 as src/lynx_screenshot.sv gives it: { MA, R1, R6, R9 } of the frame on display."""
+    held: bool              # the Lynx is paused for the screenshot
+    settled: bool           # ... since two frame starts: the rest is of the picture on display
+    m128: bool              # Lynx 128K: 512 pixels a line, otherwise 256
+    r1: int                 # characters displayed on a line
+    r6: int                 # character rows displayed
+    r9: int                 # lines of a row, less one
+    ma: int                 # address of the first character
+    scan: int = 0           # menu, Display > Scanlines: 0 Off, 1 Light, 2 Medium, 3 Strong
+    scan3: bool = False     # Display > Scanline size: x3 cropped, otherwise All lines
+    smooth: bool = False    # Display > Smoothing
+    wide: bool = False      # Display > Aspect: Wide, otherwise Original
+
+    @property
+    def columns(self) -> int:
+        return 64 if self.m128 else 32
+
+    @property
+    def mask(self) -> int:
+        """The 6845 address bits that reach the video memory."""
+        return 0xFFF if self.m128 else 0x7FF
+
+    def address(self, y: int, column: int) -> tuple[int, int] | None:
+        """(RA, MA) of a character of line y, or None where the 6845 shows nothing
+        (as src/lynx_video_hdmi.sv)."""
+        row, line = divmod(y, self.r9 + 1)
+        if row >= self.r6 or column >= self.r1:
+            return None
+        return line & 3, (self.ma + row * self.r1 + column) & self.mask
+
+    def addresses(self) -> list[tuple[int, int]]:
+        found = {self.address(y, column) for y in range(256) for column in range(self.columns)}
+        return sorted(address for address in found if address is not None)
+
+
+def scanline_weights(scan: int, phase: int) -> tuple[int, int]:
+    """All lines: the light, out of 256, that an HDMI line takes from the Lynx line where it starts,
+    phase elevenths down, and from the next one: the table lw of src/lynx_video_hdmi.sv. Across a
+    Lynx line (-1 < v < 1) the light is 1 - s v^2, s = 3/8, 6/8 or 1; an HDMI line is 4/11 of it."""
+    s = (0, 3 / 8, 6 / 8, 1)[scan]
+
+    def light(start: int, end: int) -> int:
+        v0, v1 = 2 * start / 11 - 1, 2 * end / 11 - 1
+        return int(64 * 5.5 * (v1 - v0 - s * (v1 ** 3 - v0 ** 3) / 3) + 0.5)
+    return light(phase, min(phase + 4, 11)), light(0, max(phase - 7, 0))
+
+
+def screen_lines(info: ScreenInfo) -> list[tuple[int, int, int]]:
+    """(Lynx line, its light, the next line's) for each line of the picture, the light out of 256."""
+    if not info.scan:
+        return [(y * 256 // 704, 256, 0) for y in range(704)]
+    if info.scan3:                      # lines 5 to 244, three times each: top, middle, bottom
+        light = (256 - 32 * info.scan, 256, 256 - 64 * info.scan)
+        return [(5 + y // 3, light[y % 3], 0) for y in range(720)]
+    return [(y * 4 // 11, *scanline_weights(info.scan, y * 4 % 11)) for y in range(704)]
+
+
+def lynx_screen_png(info: ScreenInfo, characters: dict[tuple[int, int], bytes], *, native: bool = False) -> bytes:
+    """The Lynx screen as PNG, the picture on HDMI: 864 x 704 (Aspect: Original) or 1024 x 704 (Wide),
+    with the x3 scanlines 944 x 720 or 1024 x 720. With native, the Lynx's own pixels instead."""
+    source_width = info.columns * 8
+    lines = [(y, 256, 0) for y in range(256)] if native else screen_lines(info)
+    height = len(lines)
+    width = source_width if native else 1024 if info.wide else 944 if height == 720 else 864
+    # For each point, the Lynx pixel where it starts and, with smoothing, the share of the next one,
+    # in 1/32: always a whole number, as in src/lynx_video_hdmi.sv.
+    columns = []
+    for x in range(width):
+        pixel = x * source_width // width
+        over = (x + 1) * source_width - (pixel + 1) * width
+        columns.append((pixel, 32 * over // source_width if info.smooth and not native and over > 0 else 0))
+    rows = []
+    for y in range(256):
+        pixels = []
+        for column in range(info.columns):
+            address = info.address(y, column)
+            red, green, blue = (0, 0, 0) if address is None else characters[address]
+            for bit in range(7, -1, -1):
+                pixels.append((red >> bit & 1, green >> bit & 1, blue >> bit & 1))
+        pixels.append((0, 0, 0))
+        # levels in 1/32
+        rows.append(bytes(level for pixel, share in columns for level in (
+            [32 * colour for colour in pixels[pixel]] if not share else
+            [(32 - share) * a + share * b for a, b in zip(pixels[pixel], pixels[pixel + 1])])))
+    rows.append(bytes(3 * width))                       # below the last line
+    image = bytearray()
+    for y, light, next_light in lines:
+        image.append(0)                                 # PNG filter: none
+        if next_light:
+            image += bytes((a * light + b * next_light) // 32 for a, b in zip(rows[y], rows[y + 1]))
+        else:
+            image += rows[y].translate(bytes(min(255, level * light // 32) for level in range(33)) + bytes(223))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(image))) + chunk(b"IEND", b""))
+
+
+def save_screenshot(link, destination: Path, *, native: bool = False, effects: bool = True) -> Path:
+    """A PNG file in the folder, with the scanlines and smoothing of the NanoLynx menu unless told otherwise."""
+    destination = destination.expanduser().resolve()
+    destination.mkdir(parents=True, exist_ok=True)
+    info, characters = link.screenshot()
+    if not effects:
+        info = info._replace(scan=0, smooth=False)
+    png = lynx_screen_png(info, characters, native=native)
+    name = time.strftime("NanoLynx-%Y%m%d-%H%M%S") + f"-{time.time_ns() % 1000000000:09d}.png"
+    output = destination / name
+    with output.open("xb") as stream:
+        stream.write(png)
+    print(tr("Screenshot saved: {path}", path=output), flush=True)
+    return output
 
 
 class NanoLynxLink:
@@ -328,6 +457,79 @@ class NanoLynxLink:
                 time.sleep(0.02)      # key events set a state: a retry is harmless
         if waiting:
             print(tr("The BL616 answers again."), flush=True)
+
+    # --- screenshots ---------------------------------------------------------
+
+    def screen_info(self) -> ScreenInfo:
+        response = self.transact(bytes((CMD_SHOT_INFO,)) + bytes(9))
+        at = response.find(b"LX1")
+        if at < 0 or at + 9 > len(response):
+            raise RuntimeError(tr("This NanoLynx bitstream has no screenshots: write the latest NanoLynx.fs "
+                                  "with NanoLynx Assistant, FPGA tab."))
+        flags, r1, r6, r9, high, low = response[at + 3:at + 9]
+        return ScreenInfo(bool(flags & 0x80), bool(flags & 0x40), bool(flags & 0x01), r1, r6, r9,
+                          high << 8 | low, flags >> 1 & 3, bool(flags & 0x08), bool(flags & 0x10),
+                          bool(flags & 0x20))
+
+    def screenshot(self) -> tuple[ScreenInfo, dict[tuple[int, int], bytes]]:
+        """The characters on the Lynx screen, { (RA, MA): red, green, blue }.
+
+        The Lynx is paused meanwhile, so that the picture is of one moment. The
+        FPGA lets it go by itself if this program disappears."""
+        self.screen_info()                      # before touching anything: is it a new bitstream?
+        try:
+            self.transact(bytes((CMD_SHOT_HOLD,)))
+            deadline = time.monotonic() + 5.0
+            while True:
+                info = self.screen_info()
+                if info.held and info.settled:
+                    break
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(tr("The Lynx gives no picture: has it started?"))
+                time.sleep(0.01)
+            characters = self._read_characters(info)
+            if not self.screen_info().held:
+                raise RuntimeError(tr("The Lynx started again during the screenshot: try again."))
+            return info, characters
+        finally:
+            try:
+                self.transact(bytes((CMD_SHOT_END,)))
+            except (RuntimeError, OSError):
+                pass
+
+    def _read_characters(self, info: ScreenInfo) -> dict[tuple[int, int], bytes]:
+        wanted = info.addresses()
+        characters: dict[tuple[int, int], bytes] = {}
+        sequence = 0
+        for _attempt in range(4):
+            blocks: list[tuple[int, int]] = []
+            covered = set(characters)
+            for ra, ma in wanted:
+                if (ra, ma) not in covered:
+                    blocks.append((ra, ma))
+                    covered.update((ra, (ma + i) & info.mask) for i in range(SHOT_BLOCK))
+            if not blocks:
+                break
+            # Each answer is the block asked for just before, with its sequence number: one more
+            # request brings the last one. A request sent twice (link error) loses a block, which
+            # is asked for again in the next round.
+            asked: dict[int, tuple[int, int]] = {}
+            for number, (ra, ma) in enumerate(blocks + [blocks[-1]]):
+                sequence = (sequence + 1) & 0xFF
+                response = self.transact(bytes((CMD_SHOT_READ, sequence, ra << 6 | ma >> 8, ma & 0xFF)) + bytes(13))
+                if len(response) != 18:
+                    raise RuntimeError("Invalid screenshot answer from the FPGA.")
+                block = asked.get(response[2])
+                if block is not None:
+                    for i in range(SHOT_BLOCK):
+                        characters[block[0], (block[1] + i) & info.mask] = response[3 + 3 * i:6 + 3 * i]
+                asked = {sequence: (ra, ma)}
+                if number % 50 == 0 or number == len(blocks):
+                    print(f"\r{tr('Screenshot transfer')}: {number * 100 // len(blocks):3d}%", end="", flush=True)
+            print(flush=True)
+        if any(address not in characters for address in wanted):
+            raise RuntimeError(tr("The screenshot could not be read completely: try again."))
+        return characters
 
     # --- microSD (NanoQL/Drive1) ---------------------------------------------
 
@@ -596,7 +798,7 @@ def load_gowin_bitstream(source: Path) -> tuple[bytes, int | None]:
 
 MOD_LCTRL, MOD_LSHIFT, MOD_LALT, MOD_RCTRL, MOD_RSHIFT, MOD_RALT = 0x68, 0x69, 0x6A, 0x6C, 0x6D, 0x6E
 MODIFIERS = {MOD_LCTRL, MOD_LSHIFT, MOD_LALT, MOD_RCTRL, MOD_RSHIFT, MOD_RALT}
-CAPS_LOCK, F6, F12 = 0x39, 0x3F, 0x45
+CAPS_LOCK, F6, F11, F12 = 0x39, 0x3F, 0x44, 0x45
 NUMBER_ROW = range(0x1E, 0x28)
 
 # Keys passed as they are, never as a character: Return, Escape, Backspace,
@@ -861,8 +1063,11 @@ class KeyboardEngine:
 
     def __init__(self, link, chars: CharTable, digits_first: bool = True,
                  option_file: Path | None = None, capitals_first: bool = True,
-                 positional: bool = False):
+                 positional: bool = False, screenshot_folder: Path | None = None,
+                 effects: bool = True):
         self.link = link
+        self.screenshot_folder = screenshot_folder or SCREENSHOT_FOLDER
+        self.effects = effects                  # the menu's scanlines and smoothing in the screenshots
         self.chars = chars
         self.digits_first = digits_first
         self.capitals_first = capitals_first
@@ -945,6 +1150,21 @@ class KeyboardEngine:
             print(tr("Keys by position, no translation.") if positional
                   else tr("Keys translated by this computer's layout."), flush=True)
 
+        folder = options.get("screenshot_folder")
+        if isinstance(folder, str) and folder.strip():
+            self.screenshot_folder = Path(folder.strip())
+        self.effects = bool(options.get("screenshot_effects", self.effects))
+
+    def screenshot(self) -> None:
+        """F11, never sent to the Lynx: its screen in a PNG file. The keyboard waits meanwhile."""
+        try:
+            self.release_all()                  # no key stays down on the paused Lynx
+            self.read_options()
+            print(tr("F11: screenshot, the Lynx and the keyboard wait..."), flush=True)
+            save_screenshot(self.link, self.screenshot_folder, effects=self.effects)
+        except (OSError, RuntimeError, ValueError) as error:
+            print("\n" + tr("Screenshot failed: {error}", error=error), flush=True)
+
     def service(self) -> None:
         if self.option_file is not None and time.monotonic() - self.option_checked > 0.2:
             self.read_options()
@@ -996,14 +1216,16 @@ def stop_requested(stop_file: Path | None) -> bool:
     return stop_file is not None and stop_file.exists()
 
 
-def keyboard_banner() -> None:
-    print(tr("NanoLynx keyboard active: F6 stops, F12 opens the NanoLynx menu, F10 resets the Lynx."),
-          flush=True)
+def keyboard_banner(engine: KeyboardEngine) -> None:
+    print(tr("NanoLynx keyboard active: F6 stops, F11 saves a screenshot, F12 opens the NanoLynx menu, "
+             "F10 resets the Lynx."), flush=True)
+    print(tr("Screenshot folder: {path}", path=engine.screenshot_folder), flush=True)
 
 
 def interactive_keyboard_mac(link: NanoLynxLink, digits_first: bool, stop_file: Path | None,
                              option_file: Path | None = None, capitals_first: bool = True,
-                             positional: bool = False) -> None:
+                             positional: bool = False, screenshot_folder: Path | None = None,
+                             effects: bool = True) -> None:
     try:
         from pynput import keyboard
     except ImportError:
@@ -1018,7 +1240,9 @@ def interactive_keyboard_mac(link: NanoLynxLink, digits_first: bool, stop_file: 
                 python=sys.executable))
     except ImportError:
         pass
-    engine = KeyboardEngine(link, mac_char_table(), digits_first, option_file, capitals_first, positional)
+    engine = KeyboardEngine(link, mac_char_table(), digits_first, option_file, capitals_first, positional,
+                            screenshot_folder, effects)
+    f11_down = False
     events: queue.Queue[tuple[bool, int]] = queue.Queue()
 
     def usage_of(key) -> int | None:
@@ -1027,19 +1251,28 @@ def interactive_keyboard_mac(link: NanoLynxLink, digits_first: bool, stop_file: 
         return MAC_VK_TO_HID.get(vk) if isinstance(vk, int) else None
 
     def on_press(key):
+        nonlocal f11_down
         usage = usage_of(key)
         if usage == F6:
             events.put((True, -1))
             return False
+        if usage == F11:
+            if not f11_down:                    # not again on auto-repeat
+                f11_down = True
+                events.put((True, F11))
+            return
         if usage is not None:
             events.put((True, usage))
 
     def on_release(key):
+        nonlocal f11_down
         usage = usage_of(key)
-        if usage is not None and usage != F6:
+        if usage == F11:
+            f11_down = False
+        elif usage is not None and usage != F6:
             events.put((False, usage))
 
-    keyboard_banner()
+    keyboard_banner(engine)
     # The Quartz event tap keeps the keys away from the other applications.
     listener = keyboard.Listener(on_press=on_press, on_release=on_release, suppress=True)
     listener.start()
@@ -1054,7 +1287,14 @@ def interactive_keyboard_mac(link: NanoLynxLink, digits_first: bool, stop_file: 
                 continue
             if usage == -1:
                 break
-            if usage == CAPS_LOCK:
+            if usage == F11:
+                engine.screenshot()
+                stop = False                    # what was typed meanwhile is lost, except F6
+                while not events.empty():
+                    stop |= events.get_nowait()[1] == -1
+                if stop:
+                    break
+            elif usage == CAPS_LOCK:
                 engine.tap(CAPS_LOCK)       # macOS reports the lock's state, not the key
             elif pressed:
                 engine.press(usage)
@@ -1067,17 +1307,27 @@ def interactive_keyboard_mac(link: NanoLynxLink, digits_first: bool, stop_file: 
 
 def interactive_keyboard_windows(link: NanoLynxLink, digits_first: bool, stop_file: Path | None,
                                  option_file: Path | None = None, capitals_first: bool = True,
-                                 positional: bool = False) -> None:
+                                 positional: bool = False, screenshot_folder: Path | None = None,
+                                 effects: bool = True) -> None:
     import msvcrt
     keymap, chars = windows_keymap()
-    engine = KeyboardEngine(link, chars, digits_first, option_file, capitals_first, positional)
+    f11 = next(vk for vk, usage in keymap.items() if usage == F11)
+    del keymap[f11]                             # a screenshot, not a key of the Lynx
+    engine = KeyboardEngine(link, chars, digits_first, option_file, capitals_first, positional,
+                            screenshot_folder, effects)
     get_state = ctypes.windll.user32.GetAsyncKeyState
     down = {vk for vk in keymap if get_state(vk) & 0x8000}
-    keyboard_banner()
+    f11_down = bool(get_state(f11) & 0x8000)
+    keyboard_banner(engine)
     try:
         while not stop_requested(stop_file):
             if get_state(0x75) & 0x8000:            # F6
                 break
+            f11_before, f11_down = f11_down, bool(get_state(f11) & 0x8000)
+            if f11_down and not f11_before:
+                engine.screenshot()
+                down = {vk for vk in keymap if get_state(vk) & 0x8000}    # typed meanwhile: lost
+                continue
             now_down = {vk for vk in keymap if get_state(vk) & 0x8000}
             for vk in sorted(down - now_down, key=lambda v: keymap[v] in MODIFIERS):
                 engine.release(keymap[vk])
@@ -1094,11 +1344,14 @@ def interactive_keyboard_windows(link: NanoLynxLink, digits_first: bool, stop_fi
 
 def interactive_keyboard(link: NanoLynxLink, digits_first: bool, stop_file: Path | None,
                          option_file: Path | None = None, capitals_first: bool = True,
-                         positional: bool = False) -> None:
+                         positional: bool = False, screenshot_folder: Path | None = None,
+                         effects: bool = True) -> None:
     if os.name == "nt":
-        interactive_keyboard_windows(link, digits_first, stop_file, option_file, capitals_first, positional)
+        interactive_keyboard_windows(link, digits_first, stop_file, option_file, capitals_first, positional,
+                                     screenshot_folder, effects)
     elif sys.platform == "darwin":
-        interactive_keyboard_mac(link, digits_first, stop_file, option_file, capitals_first, positional)
+        interactive_keyboard_mac(link, digits_first, stop_file, option_file, capitals_first, positional,
+                                 screenshot_folder, effects)
     else:
         raise RuntimeError(tr("The remote keyboard supports macOS and Windows."))
 
@@ -1144,7 +1397,18 @@ def main() -> int:
     keyboard.add_argument("--stop-file", type=Path, help="stop when this file appears")
     keyboard.add_argument("--option-file", type=Path,
                           help='JSON options read again while running: '
-                               '{"digits_first": true, "capitals_first": true, "positional": false}')
+                               '{"digits_first": true, "capitals_first": true, "positional": false, '
+                               '"screenshot_folder": "...", "screenshot_effects": true}')
+    keyboard.add_argument("--screenshot-folder", type=Path, default=SCREENSHOT_FOLDER,
+                          help="folder of the F11 screenshots (default: Pictures/NanoLynx)")
+    screenshot = commands.add_parser("screenshot", help="save the Lynx screen as a PNG file")
+    screenshot.add_argument("destination", type=Path, nargs="?", default=SCREENSHOT_FOLDER,
+                            help="folder (default: Pictures/NanoLynx)")
+    screenshot.add_argument("--native", action="store_true",
+                            help="the Lynx's own pixels, 256 x 256 or 512 x 256, instead of the picture on HDMI")
+    for sub in (keyboard, screenshot):
+        sub.add_argument("--plain", action="store_true",
+                         help="screenshots without the scanlines and smoothing chosen in the NanoLynx menu")
     sd_list = commands.add_parser("sd-list", help="list a folder of NanoQL/Drive1")
     sd_list.add_argument("path", nargs="?", default="")
     sd_list.add_argument("--json", action="store_true")
@@ -1188,8 +1452,11 @@ def main() -> int:
                           "NanoLynx Assistant, BL616 tab (NanoQL v0.3.10 or later)."))
         elif args.command == "keyboard":
             interactive_keyboard(link, not args.shifted_digits, args.stop_file, args.option_file,
-                                 not args.small_letters, args.positional)
+                                 not args.small_letters, args.positional, args.screenshot_folder,
+                                 not args.plain)
             print(tr("NanoLynx keyboard stopped."), flush=True)
+        elif args.command == "screenshot":
+            save_screenshot(link, args.destination, native=args.native, effects=not args.plain)
         elif args.command == "sd-list":
             if args.create and args.path:
                 parent, _, name = args.path.replace("\\", "/").strip("/").rpartition("/")
