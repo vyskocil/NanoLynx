@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""NanoLynx Assistant: the remote keyboard, the microSD and the FPGA of NanoLynx.
+"""NanoLynx Assistant: the remote keyboard, the microSD, the FPGA and the BL616 of NanoLynx.
 
-A small window over tools/nanolynx_link.py, tools/prepare_sd_card.py and
-tools/make_blank_ldf.py, after NanoQL Assistant, keeping what the Lynx uses.
-The board's USB-C port goes to this computer and the BL616 runs the NanoQL
-firmware (NanoQL Link). Python standard library only (pyserial and pynput are
-installed by nanolynx_link.py when first needed).
+A small window over tools/nanolynx_link.py, tools/prepare_sd_card.py,
+tools/make_blank_ldf.py and tools/nanolynx_bl616.py, after NanoQL Assistant,
+keeping what the Lynx uses. The board's USB-C port goes to this computer and the
+BL616 runs the NanoQL firmware (NanoQL Link), which the BL616 tab installs. The
+tabs follow the order of a first installation. Python standard library only
+(pyserial and pynput are installed by nanolynx_link.py when first needed).
 
     python3 tools/nanolynx_assistant.pyw
 SPDX-License-Identifier: GPL-3.0-or-later
@@ -33,6 +34,7 @@ except ImportError as error:
 TOOLS = Path(__file__).resolve().parent
 REPOSITORY = TOOLS.parent
 LINK = TOOLS / "nanolynx_link.py"
+BL616 = TOOLS / "nanolynx_bl616.py"
 SETTINGS = Path(os.environ.get("APPDATA", Path.home())) / (
     "NanoLynx Assistant.json" if os.name == "nt" else ".nanolynx_assistant.json")
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -74,6 +76,14 @@ FRENCH = {
     "Stop the keyboard": "Arrêter le clavier",
     "Show what each key gives": "Afficher ce que donne chaque touche",
     "Card in this computer": "Carte dans l'ordinateur",
+    "card_help": (
+        "À faire à la première installation : sans la ROM du Lynx sur la microSD, NanoLynx ne démarre pas.\n"
+        "1. Mettez la microSD (FAT32 ou exFAT) dans cet ordinateur et choisissez son dossier. Une carte de "
+        "NanoQL convient, ses fichiers sont gardés.\n"
+        "2. Choisissez le boot.rom de Lynx48_MiSTer ; le boot1.rom placé à côté est ajouté pour le Lynx 128K.\n"
+        "3. « Préparer la carte », puis éjectez-la et remettez-la dans la Tang Nano 20K.\n"
+        "4. Au premier démarrage : F12 > Machine > ROM > lynx_boot.rom."
+    ),
     "Card folder:": "Dossier de la carte :",
     "Lynx ROM (Lynx48_MiSTer's boot.rom):": "ROM du Lynx (boot.rom de Lynx48_MiSTer) :",
     "Blank disks:": "Disquettes vierges :",
@@ -92,14 +102,60 @@ FRENCH = {
     "Send files...": "Envoyer des fichiers...",
     "New blank disk...": "Nouvelle disquette vierge...",
     "fpga_help": (
-        "Charge un bitstream NanoLynx (.fs de Gowin) par NanoQL Link. « Charger » dure jusqu'à "
-        "l'extinction de la carte ; « Écrire en Flash » remplace le bitstream avec lequel la carte démarre."
+        "Charge un bitstream NanoLynx (.fs de Gowin) par NanoQL Link : à la première installation, puis à "
+        "chaque nouvelle version de NanoLynx. « Charger » dure jusqu'à l'extinction de la carte ; « Écrire en "
+        "Flash » remplace le bitstream avec lequel la carte démarre.\n\n"
+        "Si NanoLynx tourne déjà et qu'aucun port NanoQL Link n'apparaît, appuyez brièvement sur S1."
     ),
     "Bitstream:": "Bitstream :",
     "Load (until power off)": "Charger (jusqu'à l'extinction)",
     "Write to Flash (permanent)": "Écrire en Flash (permanent)",
     "Replace the bitstream in the FPGA Flash with {name}?":
         "Remplacer le bitstream de la Flash du FPGA par {name} ?",
+    "bl616_help": (
+        "À faire seulement à la première installation, ou si une mise à jour de ce firmware est annoncée. "
+        "Une nouvelle version de NanoLynx s'installe d'habitude par l'onglet FPGA seul. À la première "
+        "installation, il faudra aussi écrire le FPGA, puis préparer la carte microSD dans cet ordinateur : "
+        "voir les onglets FPGA et Carte microSD.\n\n"
+        "Le BL616 est la deuxième puce de la carte. Avec le firmware de NanoQL (de pR-0000, avec son "
+        "accord), il donne à NanoLynx le clavier USB, la microSD, le menu F12 et NanoQL Link. "
+        "Ce firmware remplace celui de Sipeed : Gowin Programmer et "
+        "openFPGALoader ne verront plus la carte, le FPGA se programme alors par l'onglet FPGA. "
+        "« Remettre le programmateur Sipeed » fait le chemin inverse."
+    ),
+    "bl616_steps": (
+        "1. Choisissez la révision, imprimée sous la carte (V3921 ou V3923).\n"
+        "2. « Vérifier les fichiers » télécharge le firmware et l'outil d'écriture, sans rien écrire sur la carte.\n"
+        "3. Débranchez la carte. Maintenez UPDATE (le bouton près de la prise HDMI), rebranchez le câble "
+        "USB-C sur cet ordinateur, puis relâchez UPDATE.\n"
+        "4. Le port qui apparaît est choisi ci-dessous ; sinon, choisissez-le.\n"
+        "5. « Installer le firmware NanoQL », puis ne débranchez rien jusqu'à la fin."
+    ),
+    "Board revision:": "Révision de la carte :",
+    "UPDATE mode port:": "Port du mode UPDATE :",
+    "Local folder (optional):": "Dossier local (facultatif) :",
+    "Check the files": "Vérifier les fichiers",
+    "Install the NanoQL firmware": "Installer le firmware NanoQL",
+    "Put the Sipeed programmer back": "Remettre le programmateur Sipeed",
+    "Waiting for the board in UPDATE mode": "En attente du mode UPDATE",
+    "New port chosen": "Nouveau port choisi",
+    "NanoQL firmware running, not UPDATE mode": "Pas en mode UPDATE (NanoQL tourne)",
+    "Sipeed programmer running, not UPDATE mode": "Pas en mode UPDATE (Sipeed tourne)",
+    "Choose the board revision first: V3921 or V3923, printed under the board.":
+        "Choisissez d'abord la révision de la carte : V3921 ou V3923, imprimée sous la carte.",
+    "Choose the UPDATE mode port first.": "Choisissez d'abord le port du mode UPDATE.",
+    "bl616_confirm_nanoql": (
+        "Écrire le firmware NanoQL dans le BL616 ?\n\nCarte : révision {revision}, port {port}.\n\n"
+        "Le firmware actuel du BL616 est effacé, sans copie. Gowin Programmer et openFPGALoader ne verront "
+        "plus la carte. Le FPGA et la microSD ne changent pas.\n\nNe débranchez pas la carte avant la fin."
+    ),
+    "bl616_confirm_sipeed": (
+        "Remettre le programmateur Sipeed dans le BL616 ?\n\nCarte : révision {revision}, port {port}.\n\n"
+        "Le firmware NanoQL est effacé : NanoQL Link, donc cet Assistant, ne marchera plus avec la carte. "
+        "Le FPGA et la microSD ne changent pas.\n\nNe débranchez pas la carte avant la fin."
+    ),
+    "The BL616 is being written: wait for the end before closing.":
+        "Le BL616 est en cours d'écriture : attendez la fin avant de fermer.",
     "Disk name (8 characters, .LDF added):": "Nom de la disquette (8 caractères, .LDF ajouté) :",
     "Choose the card folder first.": "Choisissez d'abord le dossier de la carte.",
     "Stop the keyboard first: it uses the link.": "Arrêtez d'abord le clavier : il occupe la liaison.",
@@ -118,6 +174,9 @@ FRENCH = {
 }
 
 ENGLISH = {
+    "Waiting for the board in UPDATE mode": "Waiting for UPDATE mode",
+    "NanoQL firmware running, not UPDATE mode": "Not in UPDATE mode (NanoQL runs)",
+    "Sipeed programmer running, not UPDATE mode": "Not in UPDATE mode (Sipeed runs)",
     "keyboard_help": (
         "This computer's keyboard types on the Lynx through NanoQL Link, like a USB keyboard on the "
         "board. Each key gives the character printed on it, in this computer's layout (AZERTY or "
@@ -131,6 +190,14 @@ ENGLISH = {
         "On a Mac, Terminal or Python must be allowed under Privacy & Security > Input Monitoring "
         "and Accessibility."
     ),
+    "card_help": (
+        "For the first installation: without the Lynx ROM on the microSD, NanoLynx does not start.\n"
+        "1. Put the microSD (FAT32 or exFAT) in this computer and choose its folder. A NanoQL card will do, "
+        "its files are kept.\n"
+        "2. Choose Lynx48_MiSTer's boot.rom; the boot1.rom next to it is added for the Lynx 128K.\n"
+        "3. \"Prepare the card\", then eject it and put it back in the Tang Nano 20K.\n"
+        "4. On the first start: F12 > Machine > ROM > lynx_boot.rom."
+    ),
     "remote_help": (
         "The files go to the Lynx folder of the card, apart from the QL's: tapes (.TAP, .WAV) to "
         "Lynx/Tapes, disks (.LDF) to Lynx/Disks. A file of the same name is replaced: do not replace "
@@ -139,8 +206,37 @@ ENGLISH = {
         "computer. In the F12 menu, Tape or Disk, open these folders."
     ),
     "fpga_help": (
-        "Load a NanoLynx bitstream (.fs from Gowin) through NanoQL Link. \"Load\" lasts until the "
-        "board is switched off; \"Write to Flash\" replaces the bitstream the board starts with."
+        "Load a NanoLynx bitstream (.fs from Gowin) through NanoQL Link: at the first installation, then "
+        "for each new version of NanoLynx. \"Load\" lasts until the board is switched off; \"Write to "
+        "Flash\" replaces the bitstream the board starts with.\n\n"
+        "If NanoLynx already runs and no NanoQL Link port appears, press S1 briefly."
+    ),
+    "bl616_help": (
+        "Only for the first installation, or when an update of this firmware is announced. A new version of "
+        "NanoLynx is usually installed from the FPGA tab alone. The first installation also needs the FPGA "
+        "written, then the microSD card prepared in this computer: see the FPGA and microSD card tabs.\n\n"
+        "The BL616 is the board's second chip. With NanoQL's firmware (by pR-0000, with their consent) it "
+        "gives NanoLynx the USB keyboard, the microSD, the F12 menu and NanoQL Link. This firmware replaces Sipeed's: Gowin Programmer and openFPGALoader will no "
+        "longer see the board, and the FPGA is then programmed from the FPGA tab. \"Put the Sipeed "
+        "programmer back\" goes the other way."
+    ),
+    "bl616_steps": (
+        "1. Choose the revision, printed under the board (V3921 or V3923).\n"
+        "2. \"Check the files\" downloads the firmware and the writing tool, and writes nothing to the board.\n"
+        "3. Unplug the board. Hold UPDATE (the button near the HDMI socket), plug the USB-C cable back into "
+        "this computer, then release UPDATE.\n"
+        "4. The port that appears is chosen below; otherwise, choose it.\n"
+        "5. \"Install the NanoQL firmware\", then unplug nothing until the end."
+    ),
+    "bl616_confirm_nanoql": (
+        "Write the NanoQL firmware to the BL616?\n\nBoard: revision {revision}, port {port}.\n\n"
+        "The BL616's present firmware is erased, without a copy. Gowin Programmer and openFPGALoader will no "
+        "longer see the board. The FPGA and the microSD do not change.\n\nDo not unplug the board before the end."
+    ),
+    "bl616_confirm_sipeed": (
+        "Put the Sipeed programmer back in the BL616?\n\nBoard: revision {revision}, port {port}.\n\n"
+        "The NanoQL firmware is erased: NanoQL Link, and so this Assistant, will no longer work with the "
+        "board. The FPGA and the microSD do not change.\n\nDo not unplug the board before the end."
     ),
 }
 
@@ -149,8 +245,8 @@ class Assistant(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.settings = self._load_settings()
-        self.language = tk.StringVar(value=self.settings.get(
-            "language", "Français" if system_is_french() else "English"))
+        self.system_language = "Français" if system_is_french() else "English"
+        self.language = tk.StringVar(value=self.settings.get("language") or self.system_language)
         self.port = tk.StringVar(value=self.settings.get("port", ""))
         self.digits_first = tk.BooleanVar(value=self.settings.get("digits_first", True))
         self.digits_first.trace_add("write", self._options_changed)
@@ -165,6 +261,14 @@ class Assistant(tk.Tk):
         self.blank_disks = tk.IntVar(value=self.settings.get("blank_disks", 2))
         self.bitstream = tk.StringVar(value=self.settings.get(
             "bitstream", str(REPOSITORY / "impl" / "pnr" / "NanoLynx.fs")))
+        self.revision = tk.StringVar(value=self.settings.get("revision", ""))
+        self.firmware_folder = tk.StringVar(value=self.settings.get("firmware_folder", ""))
+        self.update_port = tk.StringVar()
+        self.update_state = tk.StringVar()
+        self.update_state_key = "Waiting for the board in UPDATE mode"
+        self.known_ports: set[tuple] | None = None      # USB serial ports at the last look
+        self.new_port = ""                              # the one that appeared since
+        self.writing_bl616 = False
         self.status = tk.StringVar()
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
         self.keyboard: subprocess.Popen | None = None
@@ -178,6 +282,7 @@ class Assistant(tk.Tk):
         self.refresh_ports()
         self.protocol("WM_DELETE_WINDOW", self._close)
         self.after(50, self._poll)
+        self.after(500, self._watch_update_port)
 
     # --- settings and language ----------------------------------------------
 
@@ -188,12 +293,15 @@ class Assistant(tk.Tk):
             return {}
 
     def _save_settings(self) -> None:
-        values = {"language": self.language.get(), "port": self.port_value(),
+        # Only a choice that differs is kept: otherwise the window follows the system's language.
+        language = "" if self.language.get() == self.system_language else self.language.get()
+        values = {"language": language, "port": self.port_value(),
                   "digits_first": self.digits_first.get(), "capitals_first": self.capitals_first.get(),
                   "positional": self.positional.get(),
                   "card": self.card.get(),
                   "rom": self.rom.get(), "blank_disks": self.blank_disks.get(),
-                  "bitstream": self.bitstream.get()}
+                  "bitstream": self.bitstream.get(),
+                  "revision": self.revision.get(), "firmware_folder": self.firmware_folder.get()}
         try:
             SETTINGS.write_text(json.dumps(values, indent=1), encoding="utf-8")
         except OSError:
@@ -218,6 +326,7 @@ class Assistant(tk.Tk):
                 widget.configure(**{option: self.t(text)})
         self.title(self.t("NanoLynx Assistant"))
         self._set_status(self.status_key, getattr(self, "status_suffix", ""))
+        self.update_state.set(self.t(self.update_state_key))
         current = self.port_value()
         self.port_box.configure(values=[self.t("Automatic")] + list(self.port_box.cget("values"))[1:])
         if not current:
@@ -226,8 +335,8 @@ class Assistant(tk.Tk):
     # --- window ---------------------------------------------------------------
 
     def _build(self) -> None:
-        self.geometry("900x680")
-        self.minsize(720, 560)
+        self.geometry(f"900x{max(640, min(820, self.winfo_screenheight() - 120))}")
+        self.minsize(820, 640)
         top = ttk.Frame(self, padding=(10, 8))
         top.pack(fill="x")
         self._text(ttk.Label(top), "Port:").pack(side="left")
@@ -243,17 +352,25 @@ class Assistant(tk.Tk):
         language.bind("<<ComboboxSelected>>", self._translate)
         self._text(ttk.Label(top), "Language:").pack(side="right", padx=4)
 
+        bottom = ttk.Frame(self, padding=(10, 6))
+        bottom.pack(side="bottom", fill="x")          # before the panes, which take the rest
+        self.progress = ttk.Progressbar(bottom, length=180, maximum=100)
+        self.progress.pack(side="right")
+        ttk.Label(bottom, textvariable=self.status).pack(side="left")
+
         panes = ttk.PanedWindow(self, orient="vertical")
         panes.pack(fill="both", expand=True, padx=10)
         self.notebook = ttk.Notebook(panes)
         panes.add(self.notebook, weight=3)
-        keyboard, card, fpga = (ttk.Frame(self.notebook, padding=10) for _ in range(3))
-        for frame, title in ((keyboard, "Keyboard"), (card, "microSD card"), (fpga, "FPGA")):
+        bl616, fpga, card, keyboard = (ttk.Frame(self.notebook, padding=10) for _ in range(4))
+        # The order of a first installation.
+        for frame, title in ((bl616, "BL616"), (fpga, "FPGA"), (card, "microSD card"), (keyboard, "Keyboard")):
             self.notebook.add(frame, text=title)
             self.texts.append((frame, "tab", title))
-        self._build_keyboard(keyboard)
-        self._build_card(card)
+        self._build_bl616(bl616)
         self._build_fpga(fpga)
+        self._build_card(card)
+        self._build_keyboard(keyboard)
 
         log_frame = ttk.Frame(panes)
         panes.add(log_frame, weight=2)
@@ -264,18 +381,12 @@ class Assistant(tk.Tk):
         scroll.pack(side="right", fill="y")
         self.log.pack(fill="both", expand=True)
 
-        bottom = ttk.Frame(self, padding=(10, 6))
-        bottom.pack(fill="x")
-        self.progress = ttk.Progressbar(bottom, length=180, maximum=100)
-        self.progress.pack(side="right")
-        ttk.Label(bottom, textvariable=self.status).pack(side="left")
-
     def _paragraph(self, parent, key: str) -> None:
         label = self._text(ttk.Label(parent, justify="left", wraplength=820), key)
         label.pack(fill="x", pady=(0, 8))
 
         def wrap(event) -> None:
-            width = max(300, event.width - 20)
+            width = max(300, event.width - 40)
             if int(str(label.cget("wraplength")) or 0) != width:   # no resize loop
                 label.configure(wraplength=width)
         parent.bind("<Configure>", wrap, add="+")
@@ -310,14 +421,17 @@ class Assistant(tk.Tk):
     def _build_card(self, parent) -> None:
         local = self._text(ttk.LabelFrame(parent, padding=8), "Card in this computer")
         local.pack(fill="x")
-        local.columnconfigure(1, weight=1)
-        self._path_row(local, 0, "Card folder:", self.card, self._browse_card)
-        self._path_row(local, 1, "Lynx ROM (Lynx48_MiSTer's boot.rom):", self.rom, self._browse_rom)
-        self._text(ttk.Label(local), "Blank disks:").grid(row=2, column=0, sticky="w", pady=2)
-        ttk.Spinbox(local, from_=0, to=9, width=4, textvariable=self.blank_disks).grid(
+        self._paragraph(local, "card_help")
+        rows = ttk.Frame(local)
+        rows.pack(fill="x")
+        rows.columnconfigure(1, weight=1)
+        self._path_row(rows, 0, "Card folder:", self.card, self._browse_card)
+        self._path_row(rows, 1, "Lynx ROM (Lynx48_MiSTer's boot.rom):", self.rom, self._browse_rom)
+        self._text(ttk.Label(rows), "Blank disks:").grid(row=2, column=0, sticky="w", pady=2)
+        ttk.Spinbox(rows, from_=0, to=9, width=4, textvariable=self.blank_disks).grid(
             row=2, column=1, sticky="w", padx=4)
         actions = ttk.Frame(local)
-        actions.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        actions.pack(anchor="w", pady=(6, 0))
         self._text(ttk.Button(actions, command=self.prepare_card), "Prepare the card").pack(side="left")
         self._text(ttk.Button(actions, command=self.create_blank_file),
                    "Create a blank disk file...").pack(side="left", padx=6)
@@ -347,6 +461,35 @@ class Assistant(tk.Tk):
             button.pack(side="left", padx=(0, 6))
             self.link_widgets.append(button)
 
+    def _build_bl616(self, parent) -> None:
+        self.bl616_tab = parent
+        self._paragraph(parent, "bl616_help")
+        self._paragraph(parent, "bl616_steps")
+        rows = ttk.Frame(parent)
+        rows.pack(fill="x")
+        rows.columnconfigure(1, weight=1)
+        self._text(ttk.Label(rows), "Board revision:").grid(row=0, column=0, sticky="w", pady=2)
+        choice = ttk.Frame(rows)
+        choice.grid(row=0, column=1, sticky="w", padx=4)
+        for revision in ("3921", "3923"):
+            ttk.Radiobutton(choice, text=f"V{revision}", value=revision, variable=self.revision).pack(
+                side="left", padx=(0, 12))
+        self._text(ttk.Label(rows), "UPDATE mode port:").grid(row=1, column=0, sticky="w", pady=2)
+        port = ttk.Frame(rows)
+        port.grid(row=1, column=1, columnspan=2, sticky="ew", padx=4)
+        self.update_port_box = ttk.Combobox(port, textvariable=self.update_port, width=26)
+        self.update_port_box.pack(side="left")
+        ttk.Label(port, textvariable=self.update_state).pack(side="left", padx=8)
+        self._path_row(rows, 2, "Local folder (optional):", self.firmware_folder, self._browse_firmware)
+        actions = ttk.Frame(parent)
+        actions.pack(anchor="w", pady=8)
+        for text, command in (("Check the files", self.check_bl616),
+                              ("Install the NanoQL firmware", lambda: self.write_bl616("nanoql")),
+                              ("Put the Sipeed programmer back", lambda: self.write_bl616("sipeed"))):
+            button = self._text(ttk.Button(actions, command=command), text)
+            button.pack(side="left", padx=(0, 6))
+            self.link_widgets.append(button)
+
     # --- browsing ---------------------------------------------------------------
 
     def _browse_card(self) -> None:
@@ -365,6 +508,11 @@ class Assistant(tk.Tk):
             filetypes=[(self.t("Bitstreams"), "*.fs"), (self.t("All files"), "*")])
         if name:
             self.bitstream.set(name)
+
+    def _browse_firmware(self) -> None:
+        folder = filedialog.askdirectory(initialdir=self.firmware_folder.get() or str(Path.home()))
+        if folder:
+            self.firmware_folder.set(folder)
 
     # --- ports --------------------------------------------------------------------
 
@@ -418,18 +566,20 @@ class Assistant(tk.Tk):
     def _read(self, process: subprocess.Popen, tag: str) -> None:
         def reader() -> None:
             assert process.stdout is not None
-            buffer = ""
+            process.stdout.reconfigure(newline="")     # keep \r, which marks progress updates
+            buffer, carriage = "", False
             while True:
                 char = process.stdout.read(1)
                 if not char:
                     break
-                if char in "\r\n":
-                    if buffer:
-                        self.events.put(("line", buffer + ("\n" if char == "\n" else "")))
-                    elif char == "\n":
-                        self.events.put(("line", "\n"))
+                if carriage and char != "\n" and buffer:
+                    self.events.put(("line", buffer))
                     buffer = ""
-                else:
+                carriage = char == "\r"
+                if char == "\n":                        # also after \r, on Windows
+                    self.events.put(("line", buffer + "\n"))
+                    buffer = ""
+                elif not carriage:
                     buffer += char
             if buffer:
                 self.events.put(("line", buffer + "\n"))
@@ -464,6 +614,7 @@ class Assistant(tk.Tk):
         done = self.pending[0][1] if self.pending else None
         self.pending = []
         self.busy = False
+        self.writing_bl616 = False
         self.progress.stop()
         self.progress.configure(mode="determinate", value=100 if ok else 0)
         self._set_status("Done" if ok else "Failed (see the log)")
@@ -602,6 +753,73 @@ class Assistant(tk.Tk):
         else:
             self.run([self.link_command("fpga", str(path))], "Load (until power off)")
 
+    # --- BL616 firmware ----------------------------------------------------------
+
+    def _watch_update_port(self) -> None:
+        """While its tab is open, sees the port of UPDATE mode appear and chooses it."""
+        if self.known_ports is None or (not self.busy and self.notebook.select() == str(self.bl616_tab)):
+            from nanolynx_link import list_ports
+            try:
+                self._update_ports(list(list_ports.comports()))
+            except OSError:
+                pass                                 # a port going away while it is read
+        self.after(1000, self._watch_update_port)
+
+    def _update_ports(self, ports: list) -> None:
+        from nanolynx_bl616 import not_update_mode
+        ports = [port for port in ports if port.vid is not None]            # USB ports only
+        labels = {(port.device, port.vid, port.pid): f"{port.device} - {port.description}"
+                  for port in ports if not_update_mode(port) is None}
+        self.update_port_box.configure(values=list(labels.values()))
+        present = {(port.device, port.vid, port.pid) for port in ports}
+        before = present if self.known_ports is None else self.known_ports
+        self.known_ports = present
+        if self.update_port_value() in {key[0] for key in before - present}:
+            self.update_port.set("")
+        new = [key for key in labels if key not in before]
+        if len(new) == 1:
+            self.update_port.set(labels[new[0]])
+            self.new_port = new[0][0]
+        if self.update_port_value():
+            self.update_state_key = "New port chosen" if self.update_port_value() == self.new_port else ""
+        else:
+            running = [reason for reason in map(not_update_mode, ports) if reason]
+            self.update_state_key = running[0] if running else "Waiting for the board in UPDATE mode"
+        self.update_state.set(self.t(self.update_state_key))
+
+    def update_port_value(self) -> str:
+        return self.update_port.get().split(" - ")[0].strip()
+
+    def _bl616_command(self, action: str, *arguments: str) -> list[str] | None:
+        if self.revision.get() not in ("3921", "3923"):
+            messagebox.showinfo("BL616", self.t(
+                "Choose the board revision first: V3921 or V3923, printed under the board."))
+            return None
+        command = [sys.executable, str(BL616), action, "--revision", self.revision.get(), *arguments]
+        if self.firmware_folder.get().strip():
+            command += ["--folder", self.firmware_folder.get().strip()]
+        return command
+
+    def check_bl616(self) -> None:
+        command = self._bl616_command("check")
+        if command:
+            self.run([command], "Check the files", uses_link=False)
+
+    def write_bl616(self, profile: str) -> None:
+        port = self.update_port_value()
+        command = self._bl616_command("flash", "--profile", profile, "--port", port, "--yes")
+        if not command:
+            return
+        if not port:
+            messagebox.showinfo("BL616", self.t("Choose the UPDATE mode port first."))
+            return
+        if not messagebox.askyesno("BL616", self.t(f"bl616_confirm_{profile}").format(
+                revision=self.revision.get(), port=port), icon="warning", default="no"):
+            return
+        self.run([command], "Install the NanoQL firmware" if profile == "nanoql"
+                 else "Put the Sipeed programmer back")
+        self.writing_bl616 = self.busy
+
     # --- card in this computer -------------------------------------------------
 
     def prepare_card(self) -> None:
@@ -624,6 +842,9 @@ class Assistant(tk.Tk):
                      "Create a blank disk file...", uses_link=False)
 
     def _close(self) -> None:
+        if self.writing_bl616:
+            messagebox.showwarning("BL616", self.t("The BL616 is being written: wait for the end before closing."))
+            return
         self._save_settings()
         if self._keyboard_active():
             self.stop_file.touch()

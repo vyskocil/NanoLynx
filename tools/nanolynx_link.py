@@ -409,7 +409,7 @@ class NanoLynxLink:
         self.filesystem_info()
         if card and not self.fs_capabilities & FS_CARD_UPLOAD:
             raise RuntimeError(tr("This BL616 firmware only writes inside NanoQL/Drive1: update it with "
-                                  "NanoQL Assistant (NanoQL v0.3.10 or later)."))
+                                  "NanoLynx Assistant, BL616 tab (NanoQL v0.3.10 or later)."))
         location = "/" + path.decode("ascii") if card else "NanoQL/Drive1/" + path.decode("ascii")
         if card:
             path = b"/" + path
@@ -1185,7 +1185,7 @@ def main() -> int:
             print(tr("microSD NanoQL/Drive1: {count} entries.", count=len(entries)))
             print(tr("Files can be sent to /Lynx on the card.") if link.fs_capabilities & FS_CARD_UPLOAD
                   else tr("This BL616 firmware only writes inside NanoQL/Drive1: update it with "
-                          "NanoQL Assistant (NanoQL v0.3.10 or later)."))
+                          "NanoLynx Assistant, BL616 tab (NanoQL v0.3.10 or later)."))
         elif args.command == "keyboard":
             interactive_keyboard(link, not args.shifted_digits, args.stop_file, args.option_file,
                                  not args.small_letters, args.positional)

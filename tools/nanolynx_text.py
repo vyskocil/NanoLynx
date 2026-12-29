@@ -76,9 +76,9 @@ FR = {
     "Sending {name} to {path} ({size} bytes)...":
         "Envoi de {name} vers {path} ({size} octets)...",
     "This BL616 firmware only writes inside NanoQL/Drive1: update it with "
-    "NanoQL Assistant (NanoQL v0.3.10 or later).":
+    "NanoLynx Assistant, BL616 tab (NanoQL v0.3.10 or later).":
         "Ce firmware du BL616 n'écrit que dans NanoQL/Drive1 : mettez-le à jour avec "
-        "l'Assistant NanoQL (NanoQL v0.3.10 ou plus récent).",
+        "l'Assistant NanoLynx, onglet BL616 (NanoQL v0.3.10 ou plus récent).",
     "Files can be sent to /Lynx on the card.": "Les fichiers peuvent être envoyés dans /Lynx sur la carte.",
     "Give either a NanoQL/Drive1 path or --card-folder.":
         "Donnez soit un chemin dans NanoQL/Drive1, soit --card-folder.",
@@ -147,6 +147,65 @@ FR = {
     "{python} -m pip install --force-reinstall pyserial":
         "Le pyserial de ce Python est masqué par le paquet « serial ». Réparez-le avec :\n"
         "{python} -m pip install --force-reinstall pyserial",
+    # nanolynx_bl616.py
+    "Downloading {url}": "Téléchargement de {url}",
+    "Download failed ({detail}). Check the Internet connection, or give a folder that "
+    "already holds {name}.":
+        "Échec du téléchargement ({detail}). Vérifiez la connexion à Internet, ou indiquez un dossier "
+        "qui contient déjà {name}.",
+    "{name}: the downloaded file is not the expected one (size or SHA-256). "
+    "Nothing was written to the board.":
+        "{name} : le fichier téléchargé n'est pas celui attendu (taille ou SHA-256). "
+        "Rien n'a été écrit sur la carte.",
+    "{folder} is not a folder.": "{folder} n'est pas un dossier.",
+    "{name} is not in {folder} (searched by size and SHA-256, version {version}).":
+        "{name} n'est pas dans {folder} (recherche par taille et SHA-256, version {version}).",
+    "Verified: {name} ({size} bytes, SHA-256 {sha}...)": "Vérifié : {name} ({size} octets, SHA-256 {sha}...)",
+    "The file for address 0x{address:x} is not a BL616 firmware.":
+        "Le fichier pour l'adresse 0x{address:x} n'est pas un firmware du BL616.",
+    "The firmware files overlap at address 0x{address:x}.":
+        "Les fichiers du firmware se chevauchent à l'adresse 0x{address:x}.",
+    "Image ready: {size} bytes from address 0 (SHA-256 {sha}...)":
+        "Image prête : {size} octets à partir de l'adresse 0 (SHA-256 {sha}...)",
+    "Installing {package}...": "Installation de {package}...",
+    "{package} could not be installed. Try:\n{python} -m pip install {package}":
+        "{package} n'a pas pu être installé. Essayez :\n{python} -m pip install {package}",
+    "Bouffalo Lab's tool does not start in this Python: {detail}":
+        "L'outil de Bouffalo Lab ne démarre pas dans ce Python : {detail}",
+    "Bouffalo Lab's tool is ready ({tool}).": "L'outil de Bouffalo Lab est prêt ({tool}).",
+    "NanoQL firmware running, not UPDATE mode": "le firmware NanoQL tourne, ce n'est pas le mode UPDATE",
+    "Sipeed programmer running, not UPDATE mode": "le programmateur Sipeed tourne, ce n'est pas le mode UPDATE",
+    "The port {port} is not there. {how}": "Le port {port} n'est pas là. {how}",
+    "Unplug the board, hold its UPDATE button, plug the USB-C cable back in, release "
+    "UPDATE, then choose the port that appears.":
+        "Débranchez la carte, maintenez son bouton UPDATE, rebranchez le câble USB-C, relâchez "
+        "UPDATE, puis choisissez le port qui apparaît.",
+    "Writing the BL616": "Écriture du BL616",
+    "The BL616 was not completely written: its firmware is probably unusable for now. UPDATE "
+    "mode still works, it does not depend on it. {how} Then start the writing again.":
+        "Le BL616 n'a pas été écrit en entier : son firmware est sans doute inutilisable pour l'instant. "
+        "Le mode UPDATE marche toujours, il n'en dépend pas. {how} Relancez ensuite l'écriture.",
+    "The port could not be opened: another program uses it, or the board was unplugged. "
+    "Nothing was written. {how}":
+        "Le port n'a pas pu être ouvert : un autre programme l'utilise, ou la carte a été débranchée. "
+        "Rien n'a été écrit. {how}",
+    "The BL616 does not answer in UPDATE mode. Nothing was written. {how}":
+        "Le BL616 ne répond pas en mode UPDATE. Rien n'a été écrit. {how}",
+    "Bouffalo Lab's tool stopped before writing. Nothing was written: see the lines above.":
+        "L'outil de Bouffalo Lab s'est arrêté avant l'écriture. Rien n'a été écrit : voir les lignes ci-dessus.",
+    "This erases the firmware now in the BL616 of the board on {port} (revision {revision}).":
+        "Ceci efface le firmware actuel du BL616 de la carte sur {port} (révision {revision}).",
+    "Write the {profile} firmware? [y/N] ": "Écrire le firmware {profile} ? [o/N] ",
+    "Everything is ready. Nothing was written to the board.":
+        "Tout est prêt. Rien n'a été écrit sur la carte.",
+    "Writing the BL616: do not unplug the board.": "Écriture du BL616 : ne débranchez pas la carte.",
+    "BL616 written and verified. The board restarts; the UPDATE port disappearing is normal.":
+        "BL616 écrit et vérifié. La carte redémarre ; la disparition du port UPDATE est normale.",
+    "Next: the FPGA tab, to write NanoLynx (press S1 briefly if no NanoQL Link port appears).":
+        "Ensuite : l'onglet FPGA, pour écrire NanoLynx (appuyez brièvement sur S1 si aucun port "
+        "NanoQL Link n'apparaît).",
+    "Gowin Programmer and openFPGALoader see the board again. NanoQL Link is gone.":
+        "Gowin Programmer et openFPGALoader voient de nouveau la carte. NanoQL Link n'est plus là.",
     # prepare_sd_card.py
     "{card} is not a mounted directory": "{card} n'est pas un dossier monté",
     "ROM not found: {rom}\nGive the 64 KiB boot.rom of Lynx48_MiSTer (python3 tools/make_roms.py "

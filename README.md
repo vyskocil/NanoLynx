@@ -10,16 +10,138 @@ NanoLynx transforme une Tang Nano 20K en Camputers Lynx, l'ordinateur britanniqu
 > NanoQL tout ce qui entoure la machine sur la carte : sortie HDMI 720p, SDRAM, menu à l'écran,
 > clavier USB, et le firmware NanoQL du BL616 (FPGA Companion et NanoQL Link).
 >
-> - **Installation initiale de la Tang Nano 20K : suivez celle de NanoQL**
->   ([`docs/INSTALLATION.md`](https://github.com/pR-0000/NanoQL/blob/main/docs/INSTALLATION.md)) :
->   firmware NanoQL sur le BL616, outils, formatage et préparation de la microSD. NanoLynx ne
->   remplace ensuite que le bitstream du FPGA.
+> **Un grand merci à [pR-0000](https://github.com/pR-0000), l'auteur de NanoQL**, pour ce travail et pour
+> son accord : NanoLynx Assistant installe directement son firmware sur le BL616
+> ([docs/BL616.md](docs/BL616.md#français)).
+>
 > - **NanoLynx s'installe sur la même microSD que NanoQL, sans conflit** : ses fichiers portent
 >   d'autres noms (`lynx_boot.rom`, `nanolynx.ini`, dossier `Lynx/`), et chacun garde ses propres
 >   réglages. Pour passer de l'un à l'autre, il suffit de charger l'autre bitstream.
 
 La machine elle-même vient de [Lynx48_MiSTer](https://github.com/MiSTer-devel/Lynx48_MiSTer) (le Lynx de Kyp, fusionné par
 Shaeon, maintenu par alanswx).
+
+### Matériel
+
+- Sipeed Tang Nano 20K (révision 3921 ou 3923) ;
+- carte microSD FAT32 (MBR) ou exFAT ;
+- écran HDMI, ou télé Péritel RVB avec le petit circuit décrit plus bas ;
+- clavier USB (par un hub ou adaptateur OTG sur le port USB-C), joysticks USB facultatifs.
+
+### Installation initiale
+
+À faire une fois, sur une carte neuve. NanoLynx Assistant s'en charge ; ses onglets sont dans l'ordre des
+étapes. Il faut Python 3 avec Tkinter, un câble USB-C qui transmet les données, une connexion à Internet, ce
+dépôt, et `NanoLynx.fs`, à prendre dans la dernière version de la page
+[Releases](https://github.com/vyskocil/NanoLynx/releases) (ou à [compiler](#compiler-le-bitstream)).
+
+```bash
+python3 tools/nanolynx_assistant.pyw
+```
+
+**1. Onglet *BL616* : le firmware NanoQL.** Si NanoQL est déjà installé sur la carte, passez à l'étape 2.
+
+1. Carte débranchée, choisissez sa révision, imprimée dessous (`V3921` ou `V3923`).
+2. Cliquez sur *Vérifier les fichiers* : le firmware et l'outil d'écriture sont téléchargés, rien n'est écrit
+   sur la carte. Le journal finit par « Tout est prêt ».
+3. Maintenez le bouton **UPDATE** (près de la prise HDMI), branchez le câble USB-C directement sur
+   l'ordinateur, puis relâchez UPDATE. Le port qui apparaît est choisi tout seul.
+4. Cliquez sur *Installer le firmware NanoQL*, confirmez, et ne débranchez rien avant « BL616 écrit et
+   vérifié ».
+
+Ce firmware remplace celui de Sipeed : Gowin Programmer et openFPGALoader ne voient plus la carte. Détails,
+dépannage et retour en arrière : [docs/BL616.md](docs/BL616.md#français).
+
+**2. Onglet *FPGA* : NanoLynx.**
+
+1. Le port NanoQL Link s'ouvre tout seul sur une carte neuve ; cliquez sur *Actualiser*. S'il n'apparaît
+   pas, débranchez et rebranchez la carte sans toucher aux boutons ; si NanoQL ou NanoLynx y tourne déjà,
+   appuyez brièvement sur **S1**.
+2. Choisissez `NanoLynx.fs`, puis cliquez sur *Écrire en Flash*.
+
+**3. Onglet *Carte microSD* : la ROM du Lynx.**
+
+1. Mettez dans l'ordinateur une microSD FAT32 (table MBR) ou exFAT, vierge ou déjà celle de NanoQL.
+2. Choisissez son dossier et le `boot.rom` de Lynx48_MiSTer, puis cliquez sur *Préparer la carte*.
+   `lynx_boot.rom` (96 Kio) réunit ce `boot.rom` (64 Kio : 48K, 96K, Scorpion, LynxDOS) et le `boot1.rom`
+   voisin (32 Kio : 128K).
+3. Remettez la microSD dans la Tang Nano 20K, branchez l'écran et le clavier USB, puis alimentez la carte.
+   L'écran indique `SELECT THE LYNX ROM` : `F12` → *Machine* → *ROM* → `lynx_boot.rom`. Le choix est
+   enregistré dans `nanolynx.ini` et rechargé ensuite automatiquement.
+
+L'onglet *Clavier* sert ensuite à taper sur le Lynx avec le clavier de l'ordinateur.
+
+Une carte préparée par une version précédente porte encore `boot.rom` : choisissez `lynx_boot.rom`, puis
+`boot.rom` peut être supprimé. Un `lynx_boot.rom` de 64 Kio fait tourner tous les modèles sauf le 128K
+(l'écran indique alors `THIS ROM HAS NO LYNX 128K`) : préparez de nouveau la carte, ce qui le complète.
+
+### Mise à jour du FPGA
+
+C'est la mise à jour la plus fréquente : une nouvelle version de NanoLynx ne change d'habitude que le
+bitstream. Le BL616, la microSD et les réglages ne bougent pas.
+
+1. Téléchargez le nouveau `NanoLynx.fs` ([Releases](https://github.com/vyskocil/NanoLynx/releases)).
+2. Branchez la carte à l'ordinateur, attendez que NanoLynx démarre, puis appuyez brièvement sur **S1** : le
+   port NanoQL Link apparaît (le clavier USB est déconnecté jusqu'au prochain démarrage). Ne maintenez pas
+   S1 à la mise sous tension.
+3. Dans NanoLynx Assistant, onglet *FPGA*, cliquez sur *Actualiser*, choisissez le fichier, puis *Écrire en
+   Flash*. *Charger* permet de l'essayer d'abord : la Flash garde alors la version précédente.
+
+### Mise à jour du BL616
+
+Elle devrait être rare : le firmware NanoQL ne change pas à chaque version de NanoLynx. Ne la faites que si
+les notes d'une version la demandent.
+
+1. Mettez à jour ce dépôt : la version du firmware est fixée dans l'Assistant.
+2. Refaites l'étape 1 de l'[installation initiale](#installation-initiale), carte en mode UPDATE. Le FPGA et
+   la microSD ne changent pas.
+
+### En ligne de commande
+
+Les mêmes opérations sans l'Assistant (`PORT` est le port du mode UPDATE) :
+
+```bash
+python3 tools/nanolynx_bl616.py flash --revision 3923 --port PORT
+```
+
+```bash
+python3 tools/nanolynx_link.py fpga-flash NanoLynx.fs
+```
+
+```bash
+python3 tools/prepare_sd_card.py /Volumes/NOM_DE_LA_CARTE
+```
+
+`fpga` au lieu de `fpga-flash` charge NanoLynx seulement jusqu'à l'extinction. Avec le firmware Sipeed du
+BL616, `openFPGALoader -b tangnano20k -f NanoLynx.fs` écrit aussi la Flash. Le firmware FPGA Companion standard
+de MiSTle-Dev fonctionne aussi, mais sans NanoQL Link, donc sans NanoLynx Assistant.
+
+### Compiler le bitstream
+
+Avec Gowin EDA (version éducation suffisante) :
+
+```bash
+gw_sh build.tcl
+```
+
+Le résultat est `impl/pnr/NanoLynx.fs`. Sous Windows, placez le projet dans un dossier local court (par
+exemple `C:\NanoLynx`) : depuis le Bureau (souvent synchronisé par OneDrive), Gowin s'arrête avec
+`PJ2002 Fail to generate device configuration file`. Le script efface `impl/` à chaque compilation.
+
+### Une microSD pour NanoQL et NanoLynx
+
+| | NanoQL | NanoLynx |
+|---|---|---|
+| ROM (racine de la carte) | `QL.rom`, `IPC.rom`, `QSound.rom` | `lynx_boot.rom` |
+| Réglages du menu F12 | `nanoql.ini` | `nanolynx.ini` |
+| Images | `NanoQL/` (Microdrives…) | `Lynx/Tapes`, `Lynx/Disks` |
+| Envoi par NanoQL Link | `NanoQL/Drive1` | `Lynx/Tapes`, `Lynx/Disks` |
+
+`prepare_sd_card.py` ne supprime rien et ne touche à aucun fichier de NanoQL. Le BL616 garde le même
+firmware : seul le bitstream du FPGA change d'une machine à l'autre. L'envoi dans `Lynx/` demande le
+firmware BL616 de NanoQL v0.3.10 ou plus récent (onglet *BL616* de NanoLynx Assistant) ; les fichiers
+envoyés avant dans `NanoQL/Drive1/Lynx` peuvent être déplacés dans `Lynx/Tapes` et `Lynx/Disks` avec
+la carte dans l'ordinateur.
 
 ### État
 
@@ -41,74 +163,6 @@ Le Lynx 128K (ajouté le 5 décembre 2026) vient du `lynx128` de Kyp, comme dans
 alternatif), 64 Kio de RAM en banc 1 et 64 Kio en banc 4. Il partage avec le 48K / 96K le même Z80, le
 même 6845 et le contrôleur de disquette, ce qui le fait tenir dans la carte : sa mémoire vidéo occupe
 la place libérée par le rendu ligne par ligne.
-
-### Matériel
-
-- Sipeed Tang Nano 20K (révision 3921 ou 3923) ;
-- carte microSD FAT32 (MBR) ou exFAT ;
-- écran HDMI, ou télé Péritel RVB avec le petit circuit décrit plus bas ;
-- clavier USB (par un hub ou adaptateur OTG sur le port USB-C), joysticks USB facultatifs.
-
-### Installation
-
-1. **Installer NanoQL** sur la Tang Nano 20K en suivant son guide
-   ([`docs/INSTALLATION.md`](https://github.com/pR-0000/NanoQL/blob/main/docs/INSTALLATION.md),
-   assistant `tools/nanoql_setup.pyw`) : firmware NanoQL sur le BL616, microSD formatée et préparée.
-   Quand NanoQL démarre, la carte est prête pour NanoLynx. (Le firmware FPGA Companion standard de
-   MiSTle-Dev fonctionne aussi, mais sans NanoQL Link, donc sans NanoLynx Assistant.)
-
-2. **Récupérer le bitstream** : téléchargez `NanoLynx.fs` dans la dernière version de la page
-   [Releases](https://github.com/vyskocil/NanoLynx/releases). Pour le compiler vous-même avec
-   Gowin EDA (version éducation suffisante) :
-
-   ```bash
-   gw_sh build.tcl
-   ```
-
-   Le résultat est `impl/pnr/NanoLynx.fs`. Sous Windows, placez le projet dans un dossier local court
-   (par exemple `C:\NanoLynx`) : depuis le Bureau (souvent synchronisé par OneDrive), Gowin s'arrête avec
-   `PJ2002 Fail to generate device configuration file`. Le script efface `impl/` à chaque compilation.
-
-3. **Mettre NanoLynx dans le FPGA**, par le firmware NanoQL et la prise USB-C : NanoLynx Assistant
-   (*FPGA* → *Écrire en Flash*), ou en ligne de commande :
-
-   ```bash
-   python3 tools/nanolynx_link.py fpga-flash NanoLynx.fs
-   ```
-
-   `fpga` au lieu de `fpga-flash` charge NanoLynx seulement jusqu'à l'extinction : la Flash garde
-   alors NanoQL. Avec le firmware Sipeed d'origine du BL616, `openFPGALoader -b tangnano20k -f
-   NanoLynx.fs` écrit aussi la Flash.
-
-4. **Ajouter le Lynx sur la microSD de NanoQL**, avec le jeu de ROM du Lynx : `lynx_boot.rom`
-   (96 Kio) réunit le `boot.rom` de Lynx48_MiSTer (64 Kio : 48K, 96K, Scorpion, LynxDOS) et son
-   `boot1.rom` (32 Kio : 128K) :
-
-   ```bash
-   python3 tools/prepare_sd_card.py /Volumes/NOM_DE_LA_CARTE
-   ```
-
-   Au premier démarrage, l'écran indique `SELECT THE LYNX ROM` : `F12` → *Machine* → *ROM* →
-   `lynx_boot.rom`. Le choix est enregistré dans `nanolynx.ini` et rechargé ensuite automatiquement.
-   Une carte préparée par une version précédente porte encore `boot.rom` : choisissez
-   `lynx_boot.rom`, puis `boot.rom` peut être supprimé. Un `lynx_boot.rom` de 64 Kio fait tourner tous
-   les modèles sauf le 128K (l'écran indique alors `THIS ROM HAS NO LYNX 128K`) : relancez
-   `prepare_sd_card.py`, qui le complète.
-
-#### Une microSD pour NanoQL et NanoLynx
-
-| | NanoQL | NanoLynx |
-|---|---|---|
-| ROM (racine de la carte) | `QL.rom`, `IPC.rom`, `QSound.rom` | `lynx_boot.rom` |
-| Réglages du menu F12 | `nanoql.ini` | `nanolynx.ini` |
-| Images | `NanoQL/` (Microdrives…) | `Lynx/Tapes`, `Lynx/Disks` |
-| Envoi par NanoQL Link | `NanoQL/Drive1` | `Lynx/Tapes`, `Lynx/Disks` |
-
-`prepare_sd_card.py` ne supprime rien et ne touche à aucun fichier de NanoQL. Le BL616 garde le même
-firmware : seul le bitstream du FPGA change d'une machine à l'autre. L'envoi dans `Lynx/` demande le
-firmware BL616 de NanoQL v0.3.10 ou plus récent (à installer avec l'Assistant NanoQL) ; les fichiers
-envoyés avant dans `NanoQL/Drive1/Lynx` peuvent être déplacés dans `Lynx/Tapes` et `Lynx/Disks` avec
-la carte dans l'ordinateur.
 
 ### Sortie Péritel (RVB 15 kHz)
 
@@ -273,6 +327,18 @@ matrice à zéro si un relâchement s'est perdu.
 python3 tools/nanolynx_assistant.pyw
 ```
 
+- **BL616** : installer le firmware NanoQL, ou remettre le programmateur Sipeed, la carte en mode UPDATE.
+  Seulement à la première installation, ou si ce firmware est mis à jour. Voir
+  [docs/BL616.md](docs/BL616.md#français).
+- **FPGA** : charger un bitstream `.fs` jusqu'à l'extinction, ou l'écrire dans la Flash ; c'est l'onglet des
+  mises à jour de NanoLynx.
+- **Carte microSD** : préparer une carte branchée sur l'ordinateur (ROM, dossiers, disquettes
+  vierges), créer un fichier disquette vierge, ou envoyer des cassettes et disquettes sur la carte
+  restée dans NanoLynx. Les cassettes (`.TAP`, `.WAV`) vont dans `Lynx/Tapes`, les disquettes
+  (`.LDF`) dans `Lynx/Disks`, à part des fichiers du QL, à ouvrir depuis *Tape* ou *Disk* dans le menu
+  F12. Un fichier du même nom est remplacé. Il faut le firmware BL616 de NanoQL v0.3.10 ou plus
+  récent ; il ne permet ni de lister ni de supprimer ces fichiers par la liaison (seul
+  `NanoQL/Drive1` le permet).
 - **Clavier** : le clavier de l'ordinateur tape sur le Lynx, comme un clavier USB branché sur la
   carte. L'Assistant lit la touche physique et demande à la disposition de l'ordinateur (Mac ou PC,
   AZERTY ou QWERTY) le caractère qu'elle donne. Les lettres sont celles du Lynx (majuscule sans Shift,
@@ -291,18 +357,11 @@ python3 tools/nanolynx_assistant.pyw
   Quand le BL616 écrit sur une microSD lente (un réglage du menu enregistré, par exemple), il peut ne
   plus répondre pendant quelques secondes : le clavier attend jusqu'à 30 s au lieu de s'arrêter, et
   les touches arrivent ensuite, comme celles du clavier USB.
-- **Carte microSD** : préparer une carte branchée sur l'ordinateur (ROM, dossiers, disquettes
-  vierges), créer un fichier disquette vierge, ou envoyer des cassettes et disquettes sur la carte
-  restée dans NanoLynx. Les cassettes (`.TAP`, `.WAV`) vont dans `Lynx/Tapes`, les disquettes
-  (`.LDF`) dans `Lynx/Disks`, à part des fichiers du QL, à ouvrir depuis *Tape* ou *Disk* dans le menu
-  F12. Un fichier du même nom est remplacé. Il faut le firmware BL616 de NanoQL v0.3.10 ou plus
-  récent ; il ne permet ni de lister ni de supprimer ces fichiers par la liaison (seul
-  `NanoQL/Drive1` le permet).
-- **FPGA** : charger un bitstream `.fs` jusqu'à l'extinction, ou l'écrire dans la Flash.
 
 En ligne de commande, `tools/nanolynx_link.py` fait la même chose (`keyboard`, `keymap`, `lynx-put`,
 `sd-put --card-folder`, `sd-list`, `fpga`, `fpga-flash`) ; `python3 tools/nanolynx_link.py keymap` affiche ce que donne
-chaque touche, et `--positional` (avec `keyboard` ou `keymap`) choisit les touches par position. `tools/test_nanolynx_keyboard.py` vérifie la traduction sans carte.
+chaque touche, et `--positional` (avec `keyboard` ou `keymap`) choisit les touches par position. `tools/test_nanolynx_keyboard.py` vérifie la traduction sans carte. Pour le BL616 : `tools/nanolynx_bl616.py`
+(`check`, `flash`), vérifié sans carte par `tools/test_nanolynx_bl616.py`.
 
 Le clavier distant de NanoQL Assistant marche aussi, mais il envoie des caractères préparés pour le QL :
 NanoLynx les retrouve (signes `!"#$%&'()*+,-./:;<=>?@[]^_`), mais la rangée du haut y garde les
@@ -524,7 +583,9 @@ python3 tools/build_companion_config.py
   Mosquera…) : le cœur Lynx48_MiSTer, `lynx_tap`, `lynx_wav` ;
 - **Rodimus** et les auteurs de T80 : t80sv ; **Sorgelig** : UM6845R et WD1793 ;
 - **Jonathan Markland** (Jynx), **MAME** (camplynx) : la référence matérielle ;
-- **NanoQL** : l'infrastructure Tang Nano 20K ; **Till Harbaum** (MiSTeryNano, FPGA Companion),
+- **pR-0000** ([NanoQL](https://github.com/pR-0000/NanoQL)) : l'infrastructure Tang Nano 20K, le firmware
+  du BL616 et NanoQL Link, installés ici avec son accord ;
+- **Till Harbaum** (MiSTeryNano, FPGA Companion),
   **Sameer Puri** (hdl-util/hdmi).
 
 ### Licence
@@ -540,16 +601,134 @@ NanoLynx turns a Tang Nano 20K into a Camputers Lynx, the British Z80 computer o
 > NanoQL everything around the machine on the board: 720p HDMI output, SDRAM, on-screen menu, USB
 > keyboard, and NanoQL's BL616 firmware (FPGA Companion and NanoQL Link).
 >
-> - **For the Tang Nano 20K's first installation, follow NanoQL's**
->   ([`docs/INSTALLATION.md`](https://github.com/pR-0000/NanoQL/blob/main/docs/INSTALLATION.md)):
->   NanoQL firmware on the BL616, tools, formatting and preparing the microSD. NanoLynx then only
->   replaces the FPGA bitstream.
+> **Many thanks to [pR-0000](https://github.com/pR-0000), the author of NanoQL**, for this work and for
+> their consent: NanoLynx Assistant installs their firmware on the BL616 directly
+> ([docs/BL616.md](docs/BL616.md#english)).
+>
 > - **NanoLynx installs on the same microSD as NanoQL, without conflict**: its files have other
 >   names (`lynx_boot.rom`, `nanolynx.ini`, `Lynx/` folder), and each keeps its own settings. To go
 >   from one to the other, just load the other bitstream.
 
 The machine itself comes from [Lynx48_MiSTer](https://github.com/MiSTer-devel/Lynx48_MiSTer) (Kyp's Lynx, merged by Shaeon,
 maintained by alanswx).
+
+### Hardware
+
+- Sipeed Tang Nano 20K (revision 3921 or 3923);
+- FAT32 (MBR) or exFAT microSD card;
+- HDMI display, or an RGB SCART TV with the small circuit described below;
+- USB keyboard (through a hub or OTG adapter on the USB-C port), optional USB joysticks.
+
+### First installation
+
+To be done once, on a new board. NanoLynx Assistant takes care of it; its tabs are in the order of the steps.
+This needs Python 3 with Tkinter, a USB-C cable that carries data, an Internet connection, this repository,
+and `NanoLynx.fs`, from the latest version on the [Releases](https://github.com/vyskocil/NanoLynx/releases)
+page (or [built](#building-the-bitstream) yourself).
+
+```bash
+python3 tools/nanolynx_assistant.pyw
+```
+
+**1. *BL616* tab: the NanoQL firmware.** If NanoQL is already installed on the board, go to step 2.
+
+1. With the board unplugged, choose its revision, printed underneath (`V3921` or `V3923`).
+2. Click *Check the files*: the firmware and the writing tool are downloaded, nothing is written to the
+   board. The log ends with "Everything is ready".
+3. Hold the **UPDATE** button (near the HDMI socket), plug the USB-C cable straight into the computer, then
+   release UPDATE. The port that appears is chosen by itself.
+4. Click *Install the NanoQL firmware*, confirm, and unplug nothing before "BL616 written and verified".
+
+This firmware replaces Sipeed's: Gowin Programmer and openFPGALoader no longer see the board. Details,
+troubleshooting and going back: [docs/BL616.md](docs/BL616.md#english).
+
+**2. *FPGA* tab: NanoLynx.**
+
+1. The NanoQL Link port opens by itself on a new board; click *Refresh*. If it does not appear, unplug the
+   board and plug it back without touching the buttons; if NanoQL or NanoLynx already runs on it, press
+   **S1** briefly.
+2. Choose `NanoLynx.fs`, then click *Write to Flash*.
+
+**3. *microSD card* tab: the Lynx ROM.**
+
+1. Put a FAT32 (MBR table) or exFAT microSD in the computer, blank or already NanoQL's.
+2. Choose its folder and Lynx48_MiSTer's `boot.rom`, then click *Prepare the card*. `lynx_boot.rom` (96 KiB)
+   joins that `boot.rom` (64 KiB: 48K, 96K, Scorpion, LynxDOS) and the `boot1.rom` next to it (32 KiB: 128K).
+3. Put the microSD back in the Tang Nano 20K, connect the display and the USB keyboard, then power the board.
+   The screen shows `SELECT THE LYNX ROM`: `F12` → *Machine* → *ROM* → `lynx_boot.rom`. The choice is saved
+   in `nanolynx.ini` and loaded again automatically afterwards.
+
+The *Keyboard* tab then lets you type on the Lynx with the computer's keyboard.
+
+A card prepared by an earlier version still has `boot.rom`: choose `lynx_boot.rom`, then `boot.rom` can be
+deleted. A 64 KiB `lynx_boot.rom` runs every model but the 128K (the screen then shows
+`THIS ROM HAS NO LYNX 128K`): prepare the card again, which completes it.
+
+### Updating the FPGA
+
+This is the most frequent update: a new version of NanoLynx usually changes only the bitstream. The BL616, the
+microSD and the settings stay as they are.
+
+1. Download the new `NanoLynx.fs` ([Releases](https://github.com/vyskocil/NanoLynx/releases)).
+2. Connect the board to the computer, wait for NanoLynx to start, then press **S1** briefly: the NanoQL Link
+   port appears (the USB keyboard is disconnected until the next start). Do not hold S1 at power-on.
+3. In NanoLynx Assistant, *FPGA* tab, click *Refresh*, choose the file, then *Write to Flash*. *Load* tries it
+   first: the Flash then keeps the previous version.
+
+### Updating the BL616
+
+This should be rare: the NanoQL firmware does not change with every version of NanoLynx. Do it only if a
+version's notes ask for it.
+
+1. Update this repository: the firmware version is fixed in the Assistant.
+2. Do step 1 of the [first installation](#first-installation) again, with the board in UPDATE mode. The FPGA
+   and the microSD do not change.
+
+### On the command line
+
+The same operations without the Assistant (`PORT` is the UPDATE mode port):
+
+```bash
+python3 tools/nanolynx_bl616.py flash --revision 3923 --port PORT
+```
+
+```bash
+python3 tools/nanolynx_link.py fpga-flash NanoLynx.fs
+```
+
+```bash
+python3 tools/prepare_sd_card.py /Volumes/CARD_NAME
+```
+
+`fpga` instead of `fpga-flash` loads NanoLynx only until power off. With the BL616's Sipeed firmware,
+`openFPGALoader -b tangnano20k -f NanoLynx.fs` also writes the Flash. MiSTle-Dev's standard FPGA Companion
+firmware works too, but without NanoQL Link, so without NanoLynx Assistant.
+
+### Building the bitstream
+
+With Gowin EDA (the education edition is enough):
+
+```bash
+gw_sh build.tcl
+```
+
+The result is `impl/pnr/NanoLynx.fs`. On Windows, put the project in a short local folder (for example
+`C:\NanoLynx`): from the Desktop (often synchronised by OneDrive), Gowin stops with
+`PJ2002 Fail to generate device configuration file`. The script erases `impl/` on every build.
+
+### One microSD for NanoQL and NanoLynx
+
+| | NanoQL | NanoLynx |
+|---|---|---|
+| ROM (card root) | `QL.rom`, `IPC.rom`, `QSound.rom` | `lynx_boot.rom` |
+| F12 menu settings | `nanoql.ini` | `nanolynx.ini` |
+| Images | `NanoQL/` (Microdrives…) | `Lynx/Tapes`, `Lynx/Disks` |
+| Sent through NanoQL Link | `NanoQL/Drive1` | `Lynx/Tapes`, `Lynx/Disks` |
+
+`prepare_sd_card.py` deletes nothing and touches none of NanoQL's files. The BL616 keeps the same
+firmware: only the FPGA bitstream changes from one machine to the other. Sending to `Lynx/` needs the
+BL616 firmware of NanoQL v0.3.10 or later (NanoLynx Assistant's *BL616* tab); files sent earlier to
+`NanoQL/Drive1/Lynx` can be moved to `Lynx/Tapes` and `Lynx/Disks` with the card in the computer.
 
 ### Status
 
@@ -571,72 +750,6 @@ The Lynx 128K (added on 5 December 2026) comes from Kyp's `lynx128`, as in Lynx4
 planes), 64 KiB of RAM in bank 1 and 64 KiB in bank 4. It shares the same Z80, 6845 and disk
 controller with the 48K / 96K, which makes it fit on the board: its video memory takes the room the
 line-by-line renderer freed.
-
-### Hardware
-
-- Sipeed Tang Nano 20K (revision 3921 or 3923);
-- FAT32 (MBR) or exFAT microSD card;
-- HDMI display, or an RGB SCART TV with the small circuit described below;
-- USB keyboard (through a hub or OTG adapter on the USB-C port), optional USB joysticks.
-
-### Installation
-
-1. **Install NanoQL** on the Tang Nano 20K following its guide
-   ([`docs/INSTALLATION.md`](https://github.com/pR-0000/NanoQL/blob/main/docs/INSTALLATION.md),
-   `tools/nanoql_setup.pyw` assistant): NanoQL firmware on the BL616, microSD formatted and prepared.
-   Once NanoQL starts, the board is ready for NanoLynx. (MiSTle-Dev's standard FPGA Companion firmware
-   works too, but without NanoQL Link, so without NanoLynx Assistant.)
-
-2. **Get the bitstream**: download `NanoLynx.fs` from the latest version on the
-   [Releases](https://github.com/vyskocil/NanoLynx/releases) page. To build it yourself with Gowin EDA
-   (the education edition is enough):
-
-   ```bash
-   gw_sh build.tcl
-   ```
-
-   The result is `impl/pnr/NanoLynx.fs`. On Windows, put the project in a short local folder (for
-   example `C:\NanoLynx`): from the Desktop (often synchronised by OneDrive), Gowin stops with
-   `PJ2002 Fail to generate device configuration file`. The script erases `impl/` on every build.
-
-3. **Put NanoLynx in the FPGA**, through NanoQL's firmware and the USB-C port: NanoLynx Assistant
-   (*FPGA* → *Write to Flash*), or on the command line:
-
-   ```bash
-   python3 tools/nanolynx_link.py fpga-flash NanoLynx.fs
-   ```
-
-   `fpga` instead of `fpga-flash` loads NanoLynx only until power off: the Flash then keeps NanoQL.
-   With the BL616's original Sipeed firmware, `openFPGALoader -b tangnano20k -f NanoLynx.fs`
-   also writes the Flash.
-
-4. **Add the Lynx to NanoQL's microSD**, with the Lynx ROM set: `lynx_boot.rom` (96 KiB) joins
-   Lynx48_MiSTer's `boot.rom` (64 KiB: 48K, 96K, Scorpion, LynxDOS) and its `boot1.rom` (32 KiB:
-   128K):
-
-   ```bash
-   python3 tools/prepare_sd_card.py /Volumes/CARD_NAME
-   ```
-
-   On the first start, the screen shows `SELECT THE LYNX ROM`: `F12` → *Machine* → *ROM* →
-   `lynx_boot.rom`. The choice is saved in `nanolynx.ini` and loaded again automatically afterwards.
-   A card prepared by an earlier version still has `boot.rom`: choose `lynx_boot.rom`, then
-   `boot.rom` can be deleted. A 64 KiB `lynx_boot.rom` runs every model but the 128K (the screen then
-   shows `THIS ROM HAS NO LYNX 128K`): run `prepare_sd_card.py` again, which completes it.
-
-#### One microSD for NanoQL and NanoLynx
-
-| | NanoQL | NanoLynx |
-|---|---|---|
-| ROM (card root) | `QL.rom`, `IPC.rom`, `QSound.rom` | `lynx_boot.rom` |
-| F12 menu settings | `nanoql.ini` | `nanolynx.ini` |
-| Images | `NanoQL/` (Microdrives…) | `Lynx/Tapes`, `Lynx/Disks` |
-| Sent through NanoQL Link | `NanoQL/Drive1` | `Lynx/Tapes`, `Lynx/Disks` |
-
-`prepare_sd_card.py` deletes nothing and touches none of NanoQL's files. The BL616 keeps the same
-firmware: only the FPGA bitstream changes from one machine to the other. Sending to `Lynx/` needs the
-BL616 firmware of NanoQL v0.3.10 or later (installed with NanoQL Assistant); files sent earlier to
-`NanoQL/Drive1/Lynx` can be moved to `Lynx/Tapes` and `Lynx/Disks` with the card in the computer.
 
 ### SCART output (15 kHz RGB)
 
@@ -796,6 +909,17 @@ to the computer by its USB-C port, with the NanoQL firmware on the BL616 (NanoQL
 python3 tools/nanolynx_assistant.pyw
 ```
 
+- **BL616**: install the NanoQL firmware, or put the Sipeed programmer back, with the board in UPDATE mode.
+  Only for the first installation, or when this firmware is updated. See
+  [docs/BL616.md](docs/BL616.md#english).
+- **FPGA**: load a `.fs` bitstream until power off, or write it to the Flash; this is the tab for NanoLynx
+  updates.
+- **microSD card**: prepare a card plugged into the computer (ROM, folders, blank disks), create a
+  blank disk file, or send tapes and disks to the card left in NanoLynx. Tapes (`.TAP`, `.WAV`) go
+  to `Lynx/Tapes`, disks (`.LDF`) to `Lynx/Disks`, apart from the QL's files, to be opened from
+  *Tape* or *Disk* in the F12 menu. A file of the same name is replaced. This needs the BL616
+  firmware of NanoQL v0.3.10 or later; it can neither list nor delete these files over the link
+  (only `NanoQL/Drive1` allows that).
 - **Keyboard**: the computer's keyboard types on the Lynx, like a USB keyboard plugged into the
   board. The Assistant reads the physical key and asks the computer's layout (Mac or PC, AZERTY or
   QWERTY) which character it gives. Letters are the Lynx's (capital without Shift, or small letter
@@ -814,18 +938,12 @@ python3 tools/nanolynx_assistant.pyw
   microSD (a menu setting being saved, for example), it may stop answering for a few seconds: the
   keyboard waits up to 30 s instead of stopping, and the keys arrive afterwards, as the USB
   keyboard's do.
-- **microSD card**: prepare a card plugged into the computer (ROM, folders, blank disks), create a
-  blank disk file, or send tapes and disks to the card left in NanoLynx. Tapes (`.TAP`, `.WAV`) go
-  to `Lynx/Tapes`, disks (`.LDF`) to `Lynx/Disks`, apart from the QL's files, to be opened from
-  *Tape* or *Disk* in the F12 menu. A file of the same name is replaced. This needs the BL616
-  firmware of NanoQL v0.3.10 or later; it can neither list nor delete these files over the link
-  (only `NanoQL/Drive1` allows that).
-- **FPGA**: load a `.fs` bitstream until power off, or write it to the Flash.
 
 On the command line, `tools/nanolynx_link.py` does the same (`keyboard`, `keymap`, `lynx-put`,
 `sd-put --card-folder`, `sd-list`, `fpga`, `fpga-flash`); `python3 tools/nanolynx_link.py keymap` shows what each key gives,
 and `--positional` (with `keyboard` or `keymap`) chooses keys by position.
-`tools/test_nanolynx_keyboard.py` checks the translation without a board.
+`tools/test_nanolynx_keyboard.py` checks the translation without a board. For the BL616:
+`tools/nanolynx_bl616.py` (`check`, `flash`), checked without a board by `tools/test_nanolynx_bl616.py`.
 
 NanoQL Assistant's remote keyboard works too, but it sends characters prepared for the QL: NanoLynx
 recovers them (signs `!"#$%&'()*+,-./:;<=>?@[]^_`), but the number row keeps the computer's habits
@@ -1040,7 +1158,9 @@ python3 tools/build_companion_config.py
   Mosquera…): the Lynx48_MiSTer core, `lynx_tap`, `lynx_wav`;
 - **Rodimus** and the T80 authors: t80sv; **Sorgelig**: UM6845R and WD1793;
 - **Jonathan Markland** (Jynx), **MAME** (camplynx): the hardware reference;
-- **NanoQL**: the Tang Nano 20K infrastructure; **Till Harbaum** (MiSTeryNano, FPGA Companion),
+- **pR-0000** ([NanoQL](https://github.com/pR-0000/NanoQL)): the Tang Nano 20K infrastructure, the BL616
+  firmware and NanoQL Link, installed here with their consent;
+- **Till Harbaum** (MiSTeryNano, FPGA Companion),
   **Sameer Puri** (hdl-util/hdmi).
 
 ### Licence
